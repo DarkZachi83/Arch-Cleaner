@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import socket
 import subprocess
 import time
 from collections.abc import Callable
@@ -152,20 +153,89 @@ def kernel(root: Path) -> Item:
     return Item("kernel", "Kernel i sterowniki", OK, release)
 
 
+# typ systemu plikow -> port, na ktorym powinien odpowiadac serwer
+NETWORK_FS = {"cifs": 445, "smb3": 445, "nfs": 2049, "nfs4": 2049, "sshfs": 22, "fuse.sshfs": 22}
+
+
+def failed_units(user: bool = False) -> list[str]:
+    rc, out, err = run(["systemctl", *(["--user"] if user else []), "--failed", "--no-legend", "--plain"])
+    if rc != 0:
+        raise OSError(err.strip() or f"systemctl: kod {rc}")
+    return [line.split()[0] for line in lines(out)]
+
+
+def failed_network_mounts(units: list[str]) -> dict[str, tuple[str, str, int]]:
+    """Nieudane montowania sieciowe: {jednostka: (katalog, serwer, port)}."""
+    mounts = [u for u in units if u.endswith(".mount")]
+    if not mounts:
+        return {}
+    _, out, _ = run(["systemctl", "show", "-p", "Id", "-p", "Where", "-p", "What", "-p", "Type", "--", *mounts])
+    found = {}
+    for block in out.split("\n\n"):
+        f = dict(line.split("=", 1) for line in lines(block) if "=" in line)
+        m = re.match(r"//([^/]+)/|(?:[^@/]*@)?(\[[^]]+\]|[^:/]+):", f.get("What", ""))
+        if f.get("Type") in NETWORK_FS and m and "Id" in f:
+            found[f["Id"]] = (f.get("Where", f["Id"]), (m[1] or m[2]).strip("[]"), NETWORK_FS[f["Type"]])
+    return found
+
+
+def reachable(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=1.5):
+            return True
+    except OSError:
+        return False
+
+
 def services(root: Path) -> Item:
     key, title = "services", "Usługi"
-    found = []
-    for scope, args in (("systemowa", []), ("użytkownika", ["--user"])):
-        rc, out, err = run(["systemctl", *args, "--failed", "--no-legend", "--plain"])
-        if rc != 0:
-            return failed(key, title, err)
-        found += [f"{line.split()[0]} ({scope})" for line in lines(out)]
-    if not found:
-        return Item(key, title, OK, "żadna nie zgłasza awarii")
-    text = plural(len(found), "usługa z awarią", "usługi z awarią", "usług z awarią")
-    return Item(key, title, ERROR, text,
-                [*found, "", "Szczegóły: systemctl status NAZWA (dla usług użytkownika dodaj --user)"],
-                len(found), text)
+    try:
+        system, user = failed_units(), failed_units(user=True)
+    except OSError as exc:
+        return failed(key, title, str(exc))
+    network = failed_network_mounts(system)
+    # app-*: okna uruchomione z pulpitu; ich zamkniecie z bledem to nie awaria uslugi.
+    apps = [u for u in user if u.startswith("app-")]
+    found = [f"{u} (systemowa)" for u in system if u not in network]
+    found += [f"{u} (użytkownika)" for u in user if u not in apps]
+    app_lines = ["Aplikacje, które zakończyły się błędem:", *apps, "",
+                 "Jeśli działają, wyczyść wpisy: systemctl --user reset-failed"] if apps else []
+    if found:
+        text = plural(len(found), "usługa z awarią", "usługi z awarią", "usług z awarią")
+        return Item(key, title, ERROR, text,
+                    [*found, "", "Szczegóły: systemctl status NAZWA (dla usług użytkownika dodaj --user)",
+                     *([""] if apps else []), *app_lines], len(found), text)
+    if apps:
+        text = plural(len(apps), "aplikacja zamknięta z błędem", "aplikacje zamknięte z błędem",
+                      "aplikacji zamkniętych z błędem")
+        return Item(key, title, INFO, f"działają; {text}", app_lines, len(apps))
+    return Item(key, title, OK, "żadna nie zgłasza awarii")
+
+
+def network_mounts(root: Path) -> Item | None:
+    """Poza domem brak serwera to stan normalny; problem jest dopiero, gdy serwer odpowiada."""
+    key, title = "network", "Dyski sieciowe"
+    try:
+        mounts = failed_network_mounts(failed_units())
+    except OSError:
+        return None  # ten sam blad pokaze pozycja "Uslugi"
+    if not mounts:
+        return None
+    alive = {hp: reachable(*hp) for hp in {(host, port) for _, host, port in mounts.values()}}
+    ready = sorted(where for where, host, port in mounts.values() if alive[host, port])
+    away = sorted(where for where, host, port in mounts.values() if not alive[host, port])
+    details = []
+    if ready:
+        details += ["Serwer odpowiada, ale te udziały nie są podłączone:", *ready, "",
+                    "Podłącz: sudo mount -a", ""]
+    if away:
+        hosts = ", ".join(sorted(host for (host, _), up in alive.items() if not up))
+        details += [f"Serwer poza zasięgiem ({hosts}):", *away, "",
+                    "To normalne poza domem lub gdy serwer jest wyłączony."]
+    if ready:
+        text = plural(len(ready), "udział do podłączenia", "udziały do podłączenia", "udziałów do podłączenia")
+        return Item(key, title, WARN, text, details, len(ready), text)
+    return Item(key, title, INFO, "serwer poza zasięgiem", details, len(away))
 
 
 def pacnew(root: Path) -> Item:
@@ -294,7 +364,7 @@ def size(mib: float) -> str:
 
 
 CHECKS: tuple[Callable[[Path], Item | None], ...] = (
-    updates, flatpak, last_upgrade, kernel, services, pacnew, orphans, snapshots, foreign, disk, cache,
+    updates, flatpak, last_upgrade, kernel, services, network_mounts, pacnew, orphans, snapshots, foreign, disk, cache,
 )
 
 

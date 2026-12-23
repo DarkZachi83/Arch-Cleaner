@@ -76,6 +76,34 @@ class ChecksTest(Temp):
         with fake(pacman=nvidia):
             self.assertEqual(checks.kernel(self.root).level, WARN)
 
+    def systemctl(self, system, user=(), shows=""):
+        def answer(cmd, timeout=60):
+            if "show" in cmd:
+                return 0, shows, ""
+            return 0, "".join(f"{u} loaded failed failed x\n" for u in (user if "--user" in cmd else system)), ""
+        return mock.patch.object(checks, "run", answer)
+
+    def test_network_mounts_away_and_home(self):
+        units = ["mnt-Siec-Filmy.mount", "mnt-Siec-Foto.mount", "mnt-usb.mount"]
+        shows = ("Where=/mnt/Siec/Filmy\nWhat=//10.0.0.5/Filmy\nType=cifs\nId=mnt-Siec-Filmy.mount\n\n"
+                 "Where=/mnt/Siec/Foto\nWhat=nas:/export/foto\nType=nfs4\nId=mnt-Siec-Foto.mount\n\n"
+                 "Where=/mnt/usb\nWhat=/dev/sdb1\nType=ext4\nId=mnt-usb.mount\n")
+        app = ["app-org.kde.dolphin@1.service"]
+        with self.systemctl(units, app, shows), mock.patch.object(checks, "reachable", lambda h, p: False):
+            away = checks.network_mounts(self.root)
+            self.assertEqual((away.level, away.count, away.notice), (INFO, 2, ""))
+            local = checks.services(self.root)  # lokalny dysk to nadal awaria
+            self.assertEqual((local.level, local.count), (ERROR, 1))
+        with self.systemctl(units, app, shows), mock.patch.object(checks, "reachable", lambda h, p: (h, p) == ("nas", 2049)):
+            home = checks.network_mounts(self.root)
+            self.assertEqual((home.level, home.count), (WARN, 1))
+            self.assertIn("/mnt/Siec/Foto", home.details)
+        with self.systemctl(units[:2], app, shows):
+            self.assertEqual((checks.services(self.root).level, checks.services(self.root).notice), (INFO, ""))
+        with self.systemctl([]):
+            self.assertIsNone(checks.network_mounts(self.root))
+            self.assertEqual(checks.services(self.root).level, OK)
+
     def test_last_upgrade(self):
         day = time.strftime("%Y-%m-%d")
         self.put("var/log/pacman.log", f"[2020-01-01T10:00:00+0100] [ALPM] upgraded a (1 -> 2)\n"
