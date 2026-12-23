@@ -99,6 +99,27 @@ def aur_helper() -> str | None:
     return next((h for h in ("yay", "paru") if shutil.which(h)), None)
 
 
+def aur_delay_days() -> int:
+    """Ile dni konfiguracja yay kaze czekac z nowymi wersjami (regula UpgradeSelect); 0 = bez regul."""
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "yay"
+    for path in sorted(base.rglob("*.lua")):
+        try:
+            code = re.sub(r"^\s*--.*$", "", path.read_text(errors="replace"), flags=re.M)
+        except OSError:
+            continue
+        for block in code.split("create_autocmd")[1:]:
+            m = re.search(r"(\d+)\s*\*\s*24\s*\*\s*60\s*\*\s*60", block)
+            if m and "UpgradeSelect" in block and "last_modified" in block:
+                return int(m[1])
+    return 0
+
+
+def age_days(line: str) -> int | None:
+    """Wiek z konca linii yay: [2d7h] -> 2, [5h] -> 0; None = nieznany."""
+    m = re.search(r"\[(?:(\d+)d)?(?:\d+h)?(?:\d+m)?\]$", line.strip())
+    return int(m[1] or 0) if m else None
+
+
 def aur(root: Path) -> Item | None:
     key, title = "aur", "Aktualizacje AUR"
     helper = aur_helper()
@@ -111,10 +132,16 @@ def aur(root: Path) -> Item | None:
         if rc not in (0, 1) or re.search(r"error|fail|timeout|no such host|refused", err, re.I):
             return failed(key, title, ANSI.sub("", err))
         return Item(key, title, OK, "wszystko aktualne")
+    delay = aur_delay_days() if helper == "yay" else 0
+    waiting = [line for line in found if (age := age_days(line)) is not None and age < delay]
+    found = [line for line in found if line not in waiting]
+    held = ["", f"Czekają, bo Twoja reguła yay odkłada wersje młodsze niż {delay} dni:", *waiting] if waiting else []
+    if not found:
+        return Item(key, title, OK, f"aktualne ({len(waiting)} czeka na swój termin)", held[1:])
     urgent = [n for n in (line.split()[0] for line in found) if URGENT.match(n)]
     text = plural(len(found), "aktualizacja", "aktualizacje", "aktualizacji")
     details = ["Naciśnij a, aby zaktualizować.", "", *found, "",
-               "Pakiety z końcówką -git nie są tu sprawdzane."]
+               "Pakiety z końcówką -git nie są tu sprawdzane.", *held]
     if not urgent:
         return Item(key, title, INFO, text, details, len(found), f"AUR: {len(found)}")
     names = ", ".join(urgent)

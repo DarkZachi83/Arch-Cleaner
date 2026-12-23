@@ -25,7 +25,8 @@ class Temp(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        env = mock.patch.dict(os.environ, XDG_CACHE_HOME=str(self.root / "cache"))
+        env = mock.patch.dict(os.environ, XDG_CACHE_HOME=str(self.root / "cache"),
+                              XDG_CONFIG_HOME=str(self.root / "config"))
         env.start()
         self.addCleanup(env.stop)
 
@@ -75,6 +76,26 @@ class ChecksTest(Temp):
                 self.assertEqual(checks.aur(self.root).level, UNKNOWN)
         with self.tool():
             self.assertIsNone(checks.aur(self.root))
+
+    def test_aur_respects_users_delay_rule(self):
+        rule = """yay.create_autocmd("AURSearch", { x = os.time() - (14 * 24 * 60 * 60) })
+        yay.create_autocmd("UpgradeSelect", { callback = function(event)
+            local recent_cutoff = os.time() - (3 * 24 * 60 * 60)
+            if pkg.last_modified >= recent_cutoff then end end })"""
+        out = "yay 13.0.1-1 -> 13.1.1-1 [2d7h]\nnowy 1-1 -> 2-1 [5h30m]\n"
+        with self.tool("yay"):
+            with fake(yay=(0, out, "")):
+                self.assertEqual(checks.aur(self.root).count, 2)  # bez reguly nic nie czeka
+            self.put("config/yay/init.lua", "\n".join("-- " + line for line in rule.splitlines()))
+            self.assertEqual(checks.aur_delay_days(), 0)  # regula w komentarzu
+            self.put("config/yay/init.lua", rule)
+            with fake(yay=(0, out, "")):
+                item = checks.aur(self.root)
+            self.assertEqual((item.level, item.count, item.notice), (OK, 0, ""))
+            with fake(yay=(0, out + "stary 1-1 -> 2-1 [3d]\n", "")):
+                item = checks.aur(self.root)
+            self.assertEqual((item.level, item.count), (INFO, 1))
+            self.assertIn("yay 13.0.1-1 -> 13.1.1-1 [2d7h]", item.details)
 
     def test_flatpak_retired(self):
         def answer(cmd, timeout=60):
@@ -398,6 +419,11 @@ class AppTest(unittest.IsolatedAsyncioTestCase, Temp):
                     await pilot.press("a")
                     await pilot.pause()
                     term.assert_called_once_with(["yay", "-Sua"], before=app.aur_backup)
+                    term.reset_mock()
+                    app.items[1].count = 0
+                    await pilot.press("a")
+                    await pilot.pause()
+                    term.assert_not_called()  # nic do zrobienia = bez kopii
         for code, go in ((0, True), (2, True), (1, False)):
             with mock.patch.object(ui.subprocess, "run", return_value=mock.Mock(returncode=code)), mock.patch("builtins.print"):
                 self.assertIs(app.aur_backup(), go)

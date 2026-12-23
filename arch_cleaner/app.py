@@ -267,6 +267,10 @@ class ArchCleaner(App):
         if any(i.key == "updates" and i.count for i in self.items):
             self.notify("Najpierw zaktualizuj system (u), potem AUR.", severity="warning")
             return
+        # Bez tego powstawalaby kopia i migawka, choc nie ma czego aktualizowac.
+        if any(i.key == "aur" and i.level != checks.UNKNOWN and not i.count for i in self.items):
+            self.notify("W AUR nie ma teraz nic do zaktualizowania.")
+            return
         if self.needs_charger():
             return
         self.in_terminal([helper, "-Sua"], before=self.aur_backup)
