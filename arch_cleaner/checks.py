@@ -291,8 +291,11 @@ def orphan_packages() -> list[tuple[str, str, str]]:
 
 
 def removal_plan(names: list[str]) -> tuple[list[str], str]:
-    """Symulacja pacman -Rns: (wszystkie usuwane pakiety, blad). Niczego nie zmienia."""
-    rc, out, err = run(["pacman", "-Rns", "--print", "--print-format", "%n", "--", *names])
+    """Symulacja pacman -Rns: (wszystkie usuwane pakiety, blad). Niczego nie zmienia.
+
+    Bez -n, bo pacman nie laczy --nosave z --print; lista pakietow jest ta sama.
+    """
+    rc, out, err = run(["pacman", "-Rs", "--print", "--print-format", "%n", "--", *names])
     return (lines(out), "") if rc == 0 else ([], err.strip() or f"pacman: kod {rc}")
 
 

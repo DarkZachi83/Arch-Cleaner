@@ -57,6 +57,14 @@ class ChecksTest(Temp):
         with fake(pacman=(0, "a\nb\n", "")):
             self.assertEqual(checks.orphans(self.root).level, INFO)
 
+    def test_removal_plan_uses_options_pacman_accepts(self):
+        def pacman(cmd, timeout=60):  # jak prawdziwy pacman: --nosave wyklucza sie z --print
+            if "--print" in cmd and ("--nosave" in cmd or any(a[:2] == "-R" and "n" in a for a in cmd)):
+                return 1, "", "error: invalid option: '--nosave' and '--print' may not be used together"
+            return 0, "\n".join(cmd[cmd.index("--") + 1:]), ""
+        with mock.patch.object(checks, "run", pacman):
+            self.assertEqual(checks.removal_plan(["jasper", "libmng"]), (["jasper", "libmng"], ""))
+
     def test_kernel(self):
         rel = os.uname().release
         nvidia = (0, "nvidia-utils 610.43.02-1\n", "")
