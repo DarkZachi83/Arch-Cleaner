@@ -122,6 +122,11 @@ If Arch Cleaner saved you from a broken update – **leave a ⭐ star** at the t
 work? [Open an issue](https://github.com/DarkZachi83/Arch-Cleaner/issues) with the output of
 `arch-cleaner status`; remove private names from it first.
 
+### License
+
+Copyright (c) 2026 Rafał Zacharski. [MIT License](LICENSE). You may use, change, share and sell Arch Cleaner freely;
+just keep the copyright and license notice. The program comes without any warranty.
+
 ---
 
 ## Polski
@@ -229,3 +234,8 @@ Arch Cleaner zaprojektował Rafał (pomysł, decyzje, testy na prawdziwym sprzę
 Jeśli Arch Cleaner uchronił Cię przed zepsutą aktualizacją – **zostaw ⭐ gwiazdkę** u góry tej strony.
 Coś nie działa? [Zgłoś to](https://github.com/DarkZachi83/Arch-Cleaner/issues) z wynikiem
 `arch-cleaner status`; najpierw usuń z niego prywatne nazwy.
+
+### Licencja
+
+Copyright (c) 2026 Rafał Zacharski. [Licencja MIT](LICENSE). Arch Cleanera możesz swobodnie używać, zmieniać,
+udostępniać i sprzedawać; zachowaj tylko informację o autorze i treść licencji. Program jest bez żadnej gwarancji.
