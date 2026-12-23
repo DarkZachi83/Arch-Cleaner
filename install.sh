@@ -14,7 +14,7 @@ ZSHRC="${ZDOTDIR:-$HOME}/.zshrc"
 cat <<INFO
 Arch Cleaner — instalacja
   program:    /usr/local/bin/arch-cleaner, $LIB
-  silnik:     /usr/local/sbin/arch-cleaner-update, /usr/local/sbin/arch-retention.py
+  silnik:     /usr/local/sbin/: arch-cleaner-update, arch-retention.py, arch-pacnew.py
   timer:      /usr/local/lib/systemd/user/arch-cleaner-check.timer (tylko odczyt)
   zsh:        $HOOK
 INFO
@@ -36,6 +36,7 @@ sudo install -m 644 arch_cleaner/*.py "$LIB/arch_cleaner/"
 sudo install -Dm 755 bin/arch-cleaner /usr/local/bin/arch-cleaner
 sudo install -Dm 755 scripts/system-update.sh /usr/local/sbin/arch-cleaner-update
 sudo install -Dm 755 scripts/arch-retention.py /usr/local/sbin/arch-retention.py
+sudo install -Dm 755 scripts/arch-pacnew.py /usr/local/sbin/arch-pacnew.py
 sudo install -Dm 644 -t /usr/local/lib/systemd/user systemd/arch-cleaner-check.{service,timer}
 sudo install -Dm 644 shell/notice.zsh "$HOOK"
 

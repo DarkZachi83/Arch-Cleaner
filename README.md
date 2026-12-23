@@ -1,60 +1,220 @@
 # Arch Cleaner
 
-Stan i konserwacja Arch Linux w terminalu: aktualizacje z kopią `/boot` i migawką
-Timeshift, kontrola kernela, sterownika NVIDIA, usług, plików `.pacnew` i miejsca.
+**Arch Linux care in one terminal window** – safe updates, old snapshots, orphaned packages and `.pacnew` files.
+*Opieka nad Arch Linuksem w jednym oknie terminala – bezpieczne aktualizacje, stare migawki, osierocone pakiety i pliki `.pacnew`.*
 
-Program sam niczego nie aktualizuje i nie usuwa. Każda zmiana wymaga Twojej zgody.
+**[English](#english) · [Polski](#polski)**
 
-## Wymagania
+> ⭐ **Like it? Leave a star** – it means a lot to the author and helps further work.
+> ⭐ **Podoba się? Zostaw gwiazdkę** – to dla autora dużo znaczy i pomaga w dalszych pracach.
 
-- Arch Linux, `/` na Btrfs, `/boot` jako ESP (vfat), Timeshift w trybie Btrfs
-- `/mnt/dane` (ext4) na kopie `/boot`; ścieżki są na początku `scripts/system-update.sh`
-- `python-textual` i `pacman-contrib` (instalator zaproponuje brakujące)
+<p align="center"><img src="docs/img/app.png" width="820" alt="Arch Cleaner – system status in the terminal"></p>
+<p align="center"><sub>Status on the left, details on the right, one key per action (sample data). / Po lewej stan, po prawej szczegóły, jeden klawisz na działanie (dane przykładowe).</sub></p>
 
-## Instalacja
+<p align="center"><img src="docs/img/snapshots.png" width="820" alt="Arch Cleaner – choosing old Timeshift snapshots to delete"></p>
+<p align="center"><sub>Old snapshots are deleted together with their <code>/boot</code> backup; protected ones are greyed out (sample data). / Stare migawki znikają razem ze swoją kopią <code>/boot</code>; chronione są wyszarzone (dane przykładowe).</sub></p>
 
-```bash
-git clone https://github.com/DarkZachi83/Arch-Cleaner.git
-cd Arch-Cleaner
-./install.sh
+---
+
+## English
+
+### What is it?
+
+Arch needs a little regular care: updates, a look at `.pacnew` files, clearing old snapshots.
+Arch Cleaner shows **what needs attention** in one window and helps you deal with it safely.
+
+- **Updates:** backs up `/boot` and creates a Timeshift snapshot first, then runs `pacman -Syu`
+  and checks that the kernel and initramfs on `/boot` are complete.
+- **Snapshots:** deletes old ones together with their `/boot` backup.
+- **Orphaned packages:** you choose what to remove and what to keep for good.
+- **`.pacnew` files:** differences, advice for the file, and a choice: keep yours, take the new one or merge.
+- **System status:** kernel, NVIDIA driver, services, network drives, disk space and package cache.
+- **A reminder in zsh:** one line in the first console of the day, only when something needs attention.
+
+The program **never changes anything on its own**. Every change needs your consent.
+The interface is in Polish.
+
+### Quick start
+
+You need Arch Linux with `/` on Btrfs, `/boot` as the EFI partition (vfat) and Timeshift in Btrfs mode.
+
+```
+git clone https://github.com/DarkZachi83/Arch-Cleaner.git && cd Arch-Cleaner
+./install.sh          # without sudo; it asks for the password when needed
+arch-cleaner
 ```
 
-Nowa wersja: `git pull && ./install.sh`. Usunięcie: `./uninstall.sh`.
+The installer offers to add `python-textual` and `pacman-contrib` if they are missing.
+Update: `git pull && ./install.sh`. Remove: `./uninstall.sh` (backups and snapshots stay).
 
-## Użycie
+> **Adjust it to your computer first.** The author's settings are written in the scripts: `/boot` backups go to
+> `/mnt/dane` (ext4), and `BASELINE` in `scripts/arch-retention.py` names one protected snapshot.
+> Without that snapshot, deleting is blocked.
 
-| Polecenie | Działanie |
+### Keys
+
+| Key | Action |
 |---|---|
-| `arch-cleaner` | okno programu w terminalu |
-| `arch-cleaner status` | stan jako zwykły tekst |
-| `sudo arch-cleaner-update` | sama aktualizacja; działa też bez Pythona |
+| `u` | update the system (blocked on battery power) |
+| `f` | update Flatpak |
+| `s` | snapshots |
+| `o` | orphaned packages |
+| `p` | `.pacnew` files |
+| `r` | check again |
+| `q` | quit |
 
-Klawisze: `u` aktualizuj system, `f` aktualizuj Flatpak, `s` migawki, `o` osierocone
-pakiety, `r` odśwież, `q` wyjdź. Na listach: spacja zaznacza, `d` usuwa, `k` zachowuje
-pakiet na stałe, Esc wraca.
+In lists: space selects, `d` deletes, `k` keeps a package for good, Esc goes back.
 
-### Zasady usuwania migawek
+### Text mode
 
-- Tylko migawki utworzone przez ten program, zawsze razem z ich kopią `/boot`.
-- Domyślnie zostaje 5 najnowszych par; dwóch najnowszych nie da się usunąć.
-- Migawka bazowa (`BASELINE` w `scripts/arch-retention.py`) jest chroniona.
-- Uszkodzona lub brakująca kopia `/boot` blokuje całe usuwanie do wyjaśnienia.
+```
+arch-cleaner status              # status as plain text
+sudo arch-cleaner-update         # the update alone; works even when Python is broken
+sudo arch-retention.py           # preview of old snapshots, deletes nothing
+sudo arch-pacnew.py              # .pacnew files, one by one
+```
 
-Timer użytkownika sprawdza stan 2 minuty po zalogowaniu i potem co 4 godziny.
-Pierwsza konsola dnia pokazuje jedną linijkę, jeśli coś wymaga uwagi.
+### How it protects your system
 
-## Budowa
+- **Update:** if the `/boot` backup or the snapshot fails, the update does not start. After a problem you get
+  ready-made commands for going back.
+- **Snapshots:** only the program's own ones can be deleted. The 5 newest pairs are kept by default, and the
+  2 newest can't be deleted at all. A missing or damaged `/boot` backup blocks deleting until you look into it.
+- **Orphans:** removal stops if it would include a kernel, driver, network or desktop package.
+- **`.pacnew`:** both versions are copied to `/var/backups/arch-cleaner/pacnew/` first. The result is checked
+  before saving (`sudoers`, `fstab`, `pacman.conf`, `sshd_config`, `mkinitcpio.conf` and more), and files with
+  accounts and passwords can't be replaced.
 
-- `arch_cleaner/checks.py` — kontrole, tylko odczyt, bez roota
-- `arch_cleaner/state.py` — zapamiętany wynik i powiadomienie (`~/.cache/arch-cleaner`)
-- `arch_cleaner/app.py` — interfejs
-- `scripts/system-update.sh` — silnik aktualizacji, uruchamiany przez `sudo`
-- `scripts/arch-retention.py` — lista i usuwanie migawek, uruchamiany przez `sudo`
+### Limits – read before you trust it
 
-Testy: `python -m unittest discover -s tests`
+- It has been used on **one computer** so far: the author's laptop with systemd-boot and an NVIDIA card.
+- A snapshot doesn't include `/boot`, so going back means restoring **both** the `/boot` backup and the snapshot.
+- If your snapshots include `@home`, restoring them can also take your personal files back in time.
+- Snapshots on the same disk are **not a backup** against disk failure.
+- AUR packages are only counted, not updated.
 
-## Plan
+### For developers
 
-- [x] Etap 1: ekran stanu, powiadomienie, uruchamianie aktualizacji
-- [x] Etap 2: stare migawki razem z kopiami `/boot`, osierocone pakiety
-- [ ] Etap 3: scalanie plików `.pacnew`
+```
+python -m unittest discover -s tests     # window tests run when python-textual is installed
+```
+
+- `arch_cleaner/checks.py` – checks, read-only, no root
+- `arch_cleaner/state.py` – last result and the console reminder (`~/.cache/arch-cleaner`)
+- `arch_cleaner/app.py` – the window (Textual)
+- `scripts/` – the only parts run with `sudo`
+
+### How it was made
+
+Arch Cleaner was designed by Rafał (idea, decisions, testing on real hardware) together with
+**Claude (Anthropic)** as an AI pair-engineer (code, tests, documentation) – the same team as
+[AI Bóbr](https://github.com/DarkZachi83/Bobr) and
+[NIUCHACZ](https://github.com/DarkZachi83/NIUCHACZ-POST-Code-Sniffer-).
+
+### Like it?
+
+If Arch Cleaner saved you from a broken update – **leave a ⭐ star** at the top of this page. Something doesn't
+work? [Open an issue](https://github.com/DarkZachi83/Arch-Cleaner/issues) with the output of
+`arch-cleaner status`; remove private names from it first.
+
+---
+
+## Polski
+
+### Co to jest?
+
+Arch wymaga odrobiny regularnej opieki: aktualizacji, przejrzenia plików `.pacnew`, usunięcia starych migawek.
+Arch Cleaner pokazuje w jednym oknie, **co wymaga uwagi**, i pomaga załatwić to bezpiecznie.
+
+- **Aktualizacje:** najpierw kopia `/boot` i migawka Timeshift, potem `pacman -Syu` i kontrola,
+  czy kernel i initramfs na `/boot` są kompletne.
+- **Migawki:** usuwa stare razem z ich kopią `/boot`.
+- **Osierocone pakiety:** wybierasz, co usunąć, a co zachować na stałe.
+- **Pliki `.pacnew`:** różnice, rada do konkretnego pliku i wybór: zostaw swój, weź nowy albo scal.
+- **Stan systemu:** kernel, sterownik NVIDIA, usługi, dyski sieciowe, miejsce i cache pakietów.
+- **Przypomnienie w zsh:** jedna linijka w pierwszej konsoli dnia, tylko gdy coś wymaga uwagi.
+
+Program **niczego nie zmienia sam**. Każda zmiana wymaga Twojej zgody.
+
+### Szybki start
+
+Potrzebujesz Arch Linuksa z `/` na Btrfs, `/boot` jako partycją EFI (vfat) i Timeshift w trybie Btrfs.
+
+```
+git clone https://github.com/DarkZachi83/Arch-Cleaner.git && cd Arch-Cleaner
+./install.sh          # bez sudo; sam poprosi o hasło, gdy będzie potrzebne
+arch-cleaner
+```
+
+Instalator zaproponuje `python-textual` i `pacman-contrib`, jeśli ich brakuje.
+Nowa wersja: `git pull && ./install.sh`. Usunięcie: `./uninstall.sh` (kopie i migawki zostają).
+
+> **Najpierw dopasuj go do swojego komputera.** W skryptach są ustawienia autora: kopie `/boot` trafiają na
+> `/mnt/dane` (ext4), a `BASELINE` w `scripts/arch-retention.py` wskazuje jedną chronioną migawkę.
+> Bez tej migawki usuwanie jest zablokowane.
+
+### Klawisze
+
+| Klawisz | Działanie |
+|---|---|
+| `u` | aktualizuj system (zablokowane na baterii) |
+| `f` | aktualizuj Flatpak |
+| `s` | migawki |
+| `o` | osierocone pakiety |
+| `p` | pliki `.pacnew` |
+| `r` | sprawdź ponownie |
+| `q` | wyjdź |
+
+Na listach: spacja zaznacza, `d` usuwa, `k` zachowuje pakiet na stałe, Esc wraca.
+
+### Tryb tekstowy
+
+```
+arch-cleaner status              # stan jako zwykły tekst
+sudo arch-cleaner-update         # sama aktualizacja; działa nawet przy zepsutym Pythonie
+sudo arch-retention.py           # podgląd starych migawek, niczego nie usuwa
+sudo arch-pacnew.py              # pliki .pacnew, jeden po drugim
+```
+
+### Jak chroni system
+
+- **Aktualizacja:** jeśli kopia `/boot` albo migawka się nie uda, aktualizacja się nie rozpocznie. Gdy pojawi się
+  problem, dostajesz gotowe polecenia powrotu.
+- **Migawki:** usunąć można tylko te utworzone przez program. Domyślnie zostaje 5 najnowszych par, a 2 najnowszych
+  nie da się usunąć wcale. Brakująca lub uszkodzona kopia `/boot` blokuje usuwanie do wyjaśnienia.
+- **Osierocone pakiety:** usuwanie zatrzyma się, jeśli objęłoby kernel, sterownik, sieć albo pulpit.
+- **`.pacnew`:** obie wersje trafiają najpierw do `/var/backups/arch-cleaner/pacnew/`. Wynik jest sprawdzany przed
+  zapisem (`sudoers`, `fstab`, `pacman.conf`, `sshd_config`, `mkinitcpio.conf` i inne), a plików z kontami
+  i hasłami nie da się podmienić.
+
+### Ograniczenia – przeczytaj, zanim zaufasz
+
+- Program działał dotąd na **jednym komputerze**: laptopie autora z systemd-boot i kartą NVIDIA.
+- Migawka nie obejmuje `/boot`, więc powrót wymaga przywrócenia **obu** części: kopii `/boot` i migawki.
+- Jeśli Twoje migawki obejmują `@home`, ich przywrócenie może cofnąć także Twoje prywatne pliki.
+- Migawki na tym samym dysku **nie są kopią zapasową** na wypadek awarii dysku.
+- Pakiety z AUR są tylko liczone, nie aktualizowane.
+
+### Dla programistów
+
+```
+python -m unittest discover -s tests     # testy okna działają, gdy jest python-textual
+```
+
+- `arch_cleaner/checks.py` – kontrole, tylko odczyt, bez roota
+- `arch_cleaner/state.py` – ostatni wynik i przypomnienie w konsoli (`~/.cache/arch-cleaner`)
+- `arch_cleaner/app.py` – okno (Textual)
+- `scripts/` – jedyne części uruchamiane przez `sudo`
+
+### Jak powstał
+
+Arch Cleaner zaprojektował Rafał (pomysł, decyzje, testy na prawdziwym sprzęcie) razem z
+**Claude (Anthropic)** jako partnerem-inżynierem AI (kod, testy, dokumentacja) – ten sam zespół co
+[AI Bóbr](https://github.com/DarkZachi83/Bobr) i
+[NIUCHACZ](https://github.com/DarkZachi83/NIUCHACZ-POST-Code-Sniffer-).
+
+### Podoba się?
+
+Jeśli Arch Cleaner uchronił Cię przed zepsutą aktualizacją – **zostaw ⭐ gwiazdkę** u góry tej strony.
+Coś nie działa? [Zgłoś to](https://github.com/DarkZachi83/Arch-Cleaner/issues) z wynikiem
+`arch-cleaner status`; najpierw usuń z niego prywatne nazwy.

@@ -21,6 +21,7 @@ from . import __version__, checks, state
 
 ENGINE = "/usr/local/sbin/arch-cleaner-update"
 RETENTION = "/usr/local/sbin/arch-retention.py"
+PACNEW = "/usr/local/sbin/arch-pacnew.py"
 MARKS = {
     checks.OK: ("✓", "green"),
     checks.INFO: ("•", "blue"),
@@ -114,6 +115,7 @@ class ArchCleaner(App):
         ("f", "flatpak", "Flatpak"),
         ("s", "snapshots", "Migawki"),
         ("o", "orphans", "Osierocone"),
+        ("p", "pacnew", ".pacnew"),
         ("r", "refresh", "Odśwież"),
         ("q", "quit", "Wyjdź"),
     ]
@@ -134,7 +136,7 @@ class ArchCleaner(App):
 
     def check_action(self, action: str, parameters: tuple) -> bool:
         """Na listach wyboru dzialaja tylko ich wlasne skroty (i wyjscie)."""
-        return action not in ("upgrade", "flatpak", "snapshots", "orphans", "refresh") or len(self.screen_stack) < 2
+        return action not in ("upgrade", "flatpak", "snapshots", "orphans", "pacnew", "refresh") or len(self.screen_stack) < 2
 
     def on_mount(self) -> None:
         table = self.query_one(DataTable)
@@ -178,7 +180,8 @@ class ArchCleaner(App):
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         """Enter otwiera dzialanie wlasciwe dla pozycji."""
         action = {"updates": self.action_upgrade, "flatpak": self.action_flatpak,
-                  "snapshots": self.action_snapshots, "orphans": self.action_orphans}.get(event.row_key.value)
+                  "snapshots": self.action_snapshots, "orphans": self.action_orphans,
+                  "pacnew": self.action_pacnew}.get(event.row_key.value)
         if action:
             action()
 
@@ -249,6 +252,12 @@ class ArchCleaner(App):
             self.in_terminal(["flatpak", "update"])
         else:
             self.notify("Flatpak nie jest zainstalowany.")
+
+    def action_pacnew(self) -> None:
+        if os.path.exists(PACNEW):
+            self.in_terminal(["sudo", PACNEW])
+        else:
+            self.notify(f"Brak {PACNEW}. Uruchom install.sh.", severity="error")
 
     # ----------------------------------------------------------------- migawki
     def read_snapshots(self) -> dict | None:

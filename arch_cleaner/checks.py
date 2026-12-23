@@ -206,9 +206,8 @@ def services(root: Path) -> Item:
                     [*found, "", "Szczegóły: systemctl status NAZWA (dla usług użytkownika dodaj --user)",
                      *([""] if apps else []), *app_lines], len(found), text)
     if apps:
-        text = plural(len(apps), "aplikacja zamknięta z błędem", "aplikacje zamknięte z błędem",
-                      "aplikacji zamkniętych z błędem")
-        return Item(key, title, INFO, f"działają; {text}", app_lines, len(apps))
+        text = plural(len(apps), "aplikacja", "aplikacje", "aplikacji")
+        return Item(key, title, INFO, f"działają ({text} z błędem)", app_lines, len(apps))
     return Item(key, title, OK, "żadna nie zgłasza awarii")
 
 
@@ -245,11 +244,11 @@ def pacnew(root: Path) -> Item:
         return failed(key, title, "Zainstaluj pacman-contrib: sudo pacman -S pacman-contrib")
     if rc != 0:
         return failed(key, title, err)
-    found = lines(out)
+    found = [f for f in lines(out) if f.endswith(".pacnew")]  # pacdiff podaje tez .pacsave i .pacorig
     if not found:
         return Item(key, title, OK, "nic do scalenia")
     text = plural(len(found), "plik do scalenia", "pliki do scalenia", "plików do scalenia")
-    return Item(key, title, WARN, text, [*found, "", "Na razie scalaj ręcznie: sudo pacdiff"],
+    return Item(key, title, WARN, text, [*found, "", "Naciśnij p, aby je przejrzeć. Przed każdą zmianą powstaje kopia."],
                 len(found), plural(len(found), "plik .pacnew", "pliki .pacnew", "plików .pacnew"))
 
 

@@ -125,10 +125,15 @@ class ChecksTest(Temp):
             self.assertEqual(len(checks.collect(self.root)), 2)
 
 
-_spec = importlib.util.spec_from_file_location(
-    "retention", Path(__file__).resolve().parent.parent / "scripts/arch-retention.py")
-retention = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(retention)
+def script(name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parent.parent / f"scripts/{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+retention = script("arch-retention")
+pacnew = script("arch-pacnew")
 
 
 class RetentionTest(Temp):
@@ -197,6 +202,82 @@ class RetentionTest(Temp):
         self.stubborn = True
         self.assertEqual(self.delete(None), 1)
         self.assertEqual(self.archives(), 7)
+
+
+class PacnewTest(Temp):
+    def setUp(self):
+        super().setUp()
+        p = mock.patch("builtins.print")
+        p.start()
+        self.addCleanup(p.stop)
+
+    def handle(self, mine, new, *answers, name="etc/x.conf"):
+        self.put(name, mine)
+        self.put(name + ".pacnew", new)
+        (self.root / name).chmod(0o640)
+        with mock.patch("builtins.input", side_effect=answers):
+            result = pacnew.handle(self.root / (name + ".pacnew"), self.root / "kopie")
+        return result, (self.root / name).read_text(), (self.root / (name + ".pacnew")).exists()
+
+    def test_keep_and_new(self):
+        self.assertEqual(self.handle("a\n", "b\n", "r", "z", "t"), ("done", "a\n", False))
+        self.assertEqual(self.handle("a\n", "b\n", "n", "t"), ("done", "b\n", False))
+        self.assertEqual((self.root / "etc/x.conf").stat().st_mode & 0o777, 0o640)
+        copies = sorted(p.read_text() for p in (self.root / "kopie").rglob("x.conf*"))
+        self.assertEqual(copies, ["a\n", "b\n"])
+
+    def test_no_consent_no_change(self):
+        self.assertEqual(self.handle("a\n", "b\n", "n", "n", "p"), ("skip", "a\n", True))
+        self.assertEqual(self.handle("a\n", "b\n", "s", "q", "q"), ("quit", "a\n", True))
+        self.assertFalse((self.root / "kopie").exists())
+
+    def test_merge(self):
+        got = self.handle("1\nmoje\n3\nx", "1\nnowe\n3\ny\n", "s", "m", "o", "t")
+        self.assertEqual(got, ("done", "1\nmoje\n3\nx\ny\n", False))
+
+    def test_merge_asks_about_each_neighbouring_line(self):
+        got = self.handle("MODULES=(btrfs)\n#stary\nHOOKS=(a)\n", "MODULES=()\n#nowy\nHOOKS=(b)\n",
+                          "s", "m", "n", "m", "t")
+        self.assertEqual(got[1], "MODULES=(btrfs)\n#nowy\nHOOKS=(a)\n")
+
+    def test_invalid_result_is_not_written(self):
+        self.assertEqual(self.handle("{}", "{zle", "n", "p", name="etc/p.json"), ("skip", "{}", True))
+
+    def test_symlink_is_skipped(self):
+        self.put("real", "a")
+        self.put("l.pacnew", "b")
+        (self.root / "l").symlink_to(self.root / "real")
+        self.assertEqual(pacnew.handle(self.root / "l.pacnew", self.root / "kopie"), "skip")
+
+    def test_changed_meanwhile(self):
+        def answer(prompt):
+            if "Zapisać" in prompt:
+                self.put("etc/x.conf", "ktos inny")
+                return "t"
+            return "n"
+        self.put("etc/x.conf", "a")
+        self.put("etc/x.conf.pacnew", "b")
+        with mock.patch("builtins.input", answer):
+            self.assertEqual(pacnew.handle(self.root / "etc/x.conf.pacnew", self.root / "kopie"), "skip")
+        self.assertEqual((self.root / "etc/x.conf").read_text(), "ktos inny")
+
+    def test_rules(self):
+        self.put("f", "#Server = x\n#pl_PL.UTF-8 UTF-8\n")
+        for path in ("/etc/pacman.d/mirrorlist", "/etc/locale.gen", "/etc/mkinitcpio.conf"):
+            self.assertTrue(pacnew.validate(path, self.root / "f"), path)
+        self.put("f", "Server = x\nHOOKS=(base udev)\n")
+        for path in ("/etc/pacman.d/mirrorlist", "/etc/locale.gen", "/etc/mkinitcpio.conf"):
+            self.assertEqual(pacnew.validate(path, self.root / "f"), "", path)
+
+    def test_failed_mkinitcpio_restores_file(self):
+        self.put("saved", "dobry")
+        path = mock.Mock(__str__=lambda s: "/etc/mkinitcpio.conf")
+        codes = [mock.Mock(returncode=1), mock.Mock(returncode=0)]
+        with mock.patch("builtins.input", return_value="t"), mock.patch.object(pacnew, "replace") as put, \
+             mock.patch.object(pacnew.subprocess, "run", side_effect=codes) as run:
+            pacnew.follow_up(path, self.root / "saved")
+        put.assert_called_once_with(path, b"dobry", self.root / "saved")
+        self.assertEqual(run.call_count, 2)
 
 
 class StateTest(Temp):
