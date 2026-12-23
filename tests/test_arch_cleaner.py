@@ -118,7 +118,14 @@ class ChecksTest(Temp):
             with fake(dkms=(0, good, "")):
                 self.assertEqual(checks.dkms(self.root).level, OK)
             with fake(dkms=(0, "xone/0.5: added\n" + good.splitlines()[0], "")):
-                self.assertEqual(checks.dkms(self.root).summary, "niezbudowane: xone")
+                item = checks.dkms(self.root)
+                self.assertEqual((item.level, item.summary, item.notice),
+                                 (WARN, "1 niezbudowany moduł", "moduł niezbudowany: xone"))
+            stale = "hid-xpadneo-v0.11-pre-63/g3acca9f: added\n"
+            with fake(dkms=(0, good + stale, "")):
+                item = checks.dkms(self.root)
+                self.assertEqual((item.level, item.summary, item.notice), (INFO, "gotowe (1 zbędny wpis)", ""))
+                self.assertIn("sudo dkms remove hid-xpadneo-v0.11-pre-63/g3acca9f --all", item.details[1])
             self.put("usr/lib/modules/7.4.0-arch1-1/pkgbase", "linux")
             with fake(dkms=(0, good, "")):
                 self.assertEqual((checks.dkms(self.root).level, checks.dkms(self.root).count), (WARN, 2))

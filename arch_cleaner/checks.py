@@ -253,20 +253,34 @@ def dkms(root: Path) -> Item | None:
     if rc != 0:
         return failed(key, title, err)
     modules: dict[str, set[str]] = {}
+    entries: dict[str, str] = {}  # nazwa -> nazwa/wersja
     for line in lines(out):
         m = re.match(r"([^/,:]+)/[^,:]+(?:, ([^,:]+), [^,:]+)?: (\w+)", line)
         if m:
             ready = modules.setdefault(m[1], set())
+            entries[m[1]] = re.split(r"[,:]", line, maxsplit=1)[0]
             if m[2] and m[3] == "installed":
                 ready.add(m[2])
     if not modules:
         return None
     kernels = sorted(p.parent.name for p in (root / "usr/lib/modules").glob("*/pkgbase"))
+    # Np. "hid-xpadneo-v0.11-pre-63" nigdy niezbudowany obok dzialajacego "hid-xpadneo": resztka po starej wersji.
+    working = [name for name, ready in modules.items() if ready.issuperset(kernels)]
+    stale = [name for name, ready in modules.items() if not ready and any(name.startswith(w + "-") for w in working)]
+    for name in stale:
+        del modules[name]
     missing = [(name, k) for name, ready in sorted(modules.items()) for k in kernels if k not in ready]
+    if stale and not missing:
+        text = plural(len(stale), "zbędny wpis", "zbędne wpisy", "zbędnych wpisów")
+        return Item(key, title, INFO, f"gotowe ({text})",
+                    ["Resztki po starych wersjach. Działające moduły są w porządku:",
+                     *(f"{entries[name]}\n  Usuń: sudo dkms remove {entries[name]} --all" for name in stale),
+                     "", *lines(out)], len(stale))
     if not missing:
         return Item(key, title, OK, plural(len(modules), "moduł gotowy", "moduły gotowe", "modułów gotowych"), lines(out))
     names = ", ".join(sorted({name for name, _ in missing}))
-    return Item(key, title, WARN, f"niezbudowane: {names}",
+    return Item(key, title, WARN,
+                plural(len({name for name, _ in missing}), "niezbudowany moduł", "niezbudowane moduły", "niezbudowanych modułów"),
                 [*(f"{name}: brak dla kernela {k}" for name, k in missing), "",
                  "Te urządzenia lub programy nie zadziałają po starcie tego kernela.",
                  "Spróbuj: sudo dkms autoinstall -k KERNEL",
