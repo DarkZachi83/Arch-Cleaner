@@ -57,6 +57,51 @@ class ChecksTest(Temp):
         with fake(pacman=(0, "a\nb\n", "")):
             self.assertEqual(checks.orphans(self.root).level, INFO)
 
+    def tool(self, *names):
+        return mock.patch.object(checks.shutil, "which", lambda n: n if n in names else None)
+
+    def test_aur(self):
+        out = ("r2modman-bin 3.2.19-1 -> 3.2.22-1 [9d9h]\n"
+               "\x1b[1mgoogle-chrome\x1b[0m \x1b[1m152.0-1\x1b[0m -> \x1b[1m159.0-1\x1b[0m [5d20h]\n")
+        with self.tool("yay"):
+            with fake(yay=(0, out, "")):
+                item = checks.aur(self.root)
+            self.assertEqual((item.level, item.count, item.notice), (WARN, 2, "AUR: 2 (pilne: google-chrome)"))
+            with fake(yay=(0, out.splitlines()[0], "")):
+                self.assertEqual(checks.aur(self.root).level, INFO)
+            with fake(yay=(1, "", " -> Orphan (unmaintained) AUR Packages:  minipro-git\n")):
+                self.assertEqual(checks.aur(self.root).level, OK)
+            with fake(yay=(1, "", 'Get "https://aur.archlinux.org/rpc": dial tcp: no such host')):
+                self.assertEqual(checks.aur(self.root).level, UNKNOWN)
+        with self.tool():
+            self.assertIsNone(checks.aur(self.root))
+
+    def test_flatpak_retired(self):
+        def answer(cmd, timeout=60):
+            if "--updates" in cmd:
+                return 0, "", ""
+            if "list" in cmd:
+                return 0, "org.a.Stara\tstable\tsystem,current\norg.a.Dobra\tstable\tsystem,current\n", ""
+            self.assertIn("--all", cmd)
+            return 0, ("org.a.Stara\tstable\teol=Delisted, sorry.,eol-rebase=org.a.Nowa\n"
+                       "org.a.Dobra\t1.0\teol=stara galaz\norg.x.Obca\tstable\teol=x\n"), ""
+        with self.tool("flatpak"), mock.patch.object(checks, "run", answer):
+            item = checks.flatpak(self.root)
+        self.assertEqual((item.level, item.summary, item.notice), (WARN, "1 wycofana aplikacja", ""))
+        self.assertIn("  Delisted, sorry. Następca: org.a.Nowa", item.details)
+
+    def test_dkms(self):
+        self.put("usr/lib/modules/7.3.9-arch1-1/pkgbase", "linux")
+        good = "hid-xpadneo/v0.10.5, 7.3.9-arch1-1, x86_64: installed\nxone/0.5, 7.3.9-arch1-1, x86_64: installed (Original modules exist)\n"
+        with self.tool("dkms"):
+            with fake(dkms=(0, good, "")):
+                self.assertEqual(checks.dkms(self.root).level, OK)
+            with fake(dkms=(0, "xone/0.5: added\n" + good.splitlines()[0], "")):
+                self.assertEqual(checks.dkms(self.root).summary, "niezbudowane: xone")
+            self.put("usr/lib/modules/7.4.0-arch1-1/pkgbase", "linux")
+            with fake(dkms=(0, good, "")):
+                self.assertEqual((checks.dkms(self.root).level, checks.dkms(self.root).count), (WARN, 2))
+
     def test_removal_plan_uses_options_pacman_accepts(self):
         def pacman(cmd, timeout=60):  # jak prawdziwy pacman: --nosave wyklucza sie z --print
             if "--print" in cmd and ("--nosave" in cmd or any(a[:2] == "-R" and "n" in a for a in cmd)):
@@ -336,6 +381,26 @@ class AppTest(unittest.IsolatedAsyncioTestCase, Temp):
                     await pilot.press("u")
                     await pilot.pause()
                     term.assert_called_once_with(["sudo", "/bin/true"])
+
+    async def test_aur_order_and_backup(self):
+        state_items = [Item("updates", "A", WARN, "1", count=1), Item("aur", "AUR", WARN, "2", count=2)]
+        with mock.patch.object(checks, "collect", lambda: state_items), mock.patch.object(ui, "ENGINE", "/bin/true"), \
+             mock.patch.object(checks, "aur_helper", lambda: "yay"), mock.patch.object(checks, "on_battery", lambda: False):
+            app = ui.ArchCleaner()
+            async with app.run_test(size=(120, 30)) as pilot:
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                with mock.patch.object(app, "in_terminal") as term:
+                    await pilot.press("a")
+                    await pilot.pause()
+                    term.assert_not_called()  # najpierw system
+                    app.items[0].count = 0
+                    await pilot.press("a")
+                    await pilot.pause()
+                    term.assert_called_once_with(["yay", "-Sua"], before=app.aur_backup)
+        for code, go in ((0, True), (2, True), (1, False)):
+            with mock.patch.object(ui.subprocess, "run", return_value=mock.Mock(returncode=code)), mock.patch("builtins.print"):
+                self.assertIs(app.aur_backup(), go)
 
     async def test_orphans_screen(self):
         found = [("gtest", "5 MiB", "testy [x]"), ("intel-ucode", "9 MiB", "mikrokod")]

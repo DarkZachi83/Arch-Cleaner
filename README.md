@@ -25,10 +25,11 @@ Arch Cleaner shows **what needs attention** in one window and helps you deal wit
 
 - **Updates:** backs up `/boot` and creates a Timeshift snapshot first, then runs `pacman -Syu`
   and checks that the kernel and initramfs on `/boot` are complete.
+- **AUR:** shows what is waiting (browsers and mail first) and updates it with yay or paru, after an optional backup.
 - **Snapshots:** deletes old ones together with their `/boot` backup.
 - **Orphaned packages:** you choose what to remove and what to keep for good.
 - **`.pacnew` files:** differences, advice for the file, and a choice: keep yours, take the new one or merge.
-- **System status:** kernel, NVIDIA driver, services, network drives, disk space and package cache.
+- **System status:** kernel, NVIDIA driver, DKMS modules, retired Flatpak apps, services, network drives, disk space and package cache.
 - **A reminder in zsh:** one line in the first console of the day, only when something needs attention.
 
 The program **never changes anything on its own**. Every change needs your consent.
@@ -56,6 +57,7 @@ Update: `git pull && ./install.sh`. Remove: `./uninstall.sh` (backups and snapsh
 | Key | Action |
 |---|---|
 | `u` | update the system (blocked on battery power) |
+| `a` | update AUR packages |
 | `f` | update Flatpak |
 | `s` | snapshots |
 | `o` | orphaned packages |
@@ -91,7 +93,7 @@ sudo arch-pacnew.py              # .pacnew files, one by one
 - A snapshot doesn't include `/boot`, so going back means restoring **both** the `/boot` backup and the snapshot.
 - If your snapshots include `@home`, restoring them can also take your personal files back in time.
 - Snapshots on the same disk are **not a backup** against disk failure.
-- AUR packages are only counted, not updated.
+- AUR packages are made by users: read the changes yay shows. Packages ending in `-git` are not checked.
 
 ### For developers
 
@@ -128,10 +130,11 @@ Arch Cleaner pokazuje w jednym oknie, **co wymaga uwagi**, i pomaga załatwić t
 
 - **Aktualizacje:** najpierw kopia `/boot` i migawka Timeshift, potem `pacman -Syu` i kontrola,
   czy kernel i initramfs na `/boot` są kompletne.
+- **AUR:** pokazuje, co czeka (przeglądarki i poczta na początku), i aktualizuje przez yay albo paru, po opcjonalnej kopii.
 - **Migawki:** usuwa stare razem z ich kopią `/boot`.
 - **Osierocone pakiety:** wybierasz, co usunąć, a co zachować na stałe.
 - **Pliki `.pacnew`:** różnice, rada do konkretnego pliku i wybór: zostaw swój, weź nowy albo scal.
-- **Stan systemu:** kernel, sterownik NVIDIA, usługi, dyski sieciowe, miejsce i cache pakietów.
+- **Stan systemu:** kernel, sterownik NVIDIA, moduły DKMS, wycofane aplikacje Flatpak, usługi, dyski sieciowe, miejsce i cache pakietów.
 - **Przypomnienie w zsh:** jedna linijka w pierwszej konsoli dnia, tylko gdy coś wymaga uwagi.
 
 Program **niczego nie zmienia sam**. Każda zmiana wymaga Twojej zgody.
@@ -158,6 +161,7 @@ Nowa wersja: `git pull && ./install.sh`. Usunięcie: `./uninstall.sh` (kopie i m
 | Klawisz | Działanie |
 |---|---|
 | `u` | aktualizuj system (zablokowane na baterii) |
+| `a` | aktualizuj pakiety AUR |
 | `f` | aktualizuj Flatpak |
 | `s` | migawki |
 | `o` | osierocone pakiety |
@@ -193,7 +197,7 @@ sudo arch-pacnew.py              # pliki .pacnew, jeden po drugim
 - Migawka nie obejmuje `/boot`, więc powrót wymaga przywrócenia **obu** części: kopii `/boot` i migawki.
 - Jeśli Twoje migawki obejmują `@home`, ich przywrócenie może cofnąć także Twoje prywatne pliki.
 - Migawki na tym samym dysku **nie są kopią zapasową** na wypadek awarii dysku.
-- Pakiety z AUR są tylko liczone, nie aktualizowane.
+- Pakiety AUR tworzą użytkownicy: czytaj zmiany, które pokazuje yay. Pakiety `-git` nie są sprawdzane.
 
 ### Dla programistów
 

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Arch Maintenance 3.1 — Arch Linux, Btrfs/Timeshift, osobne /boot (ESP).
+# Arch Maintenance 3.2 — Arch Linux, Btrfs/Timeshift, osobne /boot (ESP).
 # Uruchamiaj: sudo /usr/local/sbin/arch-cleaner-update (albo klawisz „u” w arch-cleaner).
+#
+# Z opcja --backup-only robi tylko kopie /boot i migawke (np. przed AUR).
 #
 # Kody wyjscia: 0 = OK / brak aktualizacji, 1 = blad, 2 = anulowano,
 #               3 = zaktualizowano, ale kontrola koncowa zglosila problem.
@@ -30,6 +32,7 @@ PROBLEMS=0   # liczba ostrzezen
 UPDATES=-1   # -1 = nieznana, 0 = brak
 CHANGED=0
 REBOOT=0
+STEP1='' STEP2=''
 
 # ------------------------------------------------------------------- narzedzia
 # Ekran dostaje kolory, log czysty tekst. NO_COLOR=1 wylacza kolory.
@@ -178,7 +181,7 @@ show_plan() {
 }
 
 backup_boot() {
-  header '[1/4] Kopia /boot'
+  header "${STEP1}Kopia /boot"
   local tmp="$ARCHIVE.partial"
   install -d -m 700 -- "$BACKUP_DIR"
   # random-seed pomijamy: ziarna losowosci nie nalezy odtwarzac z kopii.
@@ -196,7 +199,7 @@ backup_boot() {
 }
 
 create_snapshot() {
-  header '[2/4] Migawka systemu (Timeshift)'
+  header "${STEP2}Migawka systemu (Timeshift)"
   # O = migawka reczna, nie podlega automatycznemu usuwaniu wg harmonogramu.
   logged timeshift --create --scripted --tags O \
     --comments "Przed aktualizacja pacman $STAMP; boot: ${ARCHIVE##*/}" \
@@ -293,7 +296,7 @@ health_check() {
   else info 'fstrim.timer nie jest aktywny — TRIM nie uruchamia się sam.'; fi
 
   out="$(pacman -Qmq 2>/dev/null || true)"
-  if [[ -n "$out" ]]; then n="$(wc -l <<<"$out")"; info "Pakiety spoza repozytoriów (np. AUR): $n — ten skrypt ich nie aktualizuje."; fi
+  if [[ -n "$out" ]]; then n="$(wc -l <<<"$out")"; info "Pakiety spoza repozytoriów (np. AUR): $n — zaktualizujesz je w arch-cleaner klawiszem a."; fi
   if command -v flatpak >/dev/null; then info 'Flatpak aktualizujesz osobno: flatpak update'; fi
 }
 
@@ -333,14 +336,24 @@ summary() {
 }
 
 main() {
+  local mode="${1:-}"
+  [[ -z "$mode" || "$mode" == '--backup-only' ]] || { echo "Nieznana opcja: $mode" >&2; exit 1; }
   (( EUID == 0 )) || { echo "Uruchom jako root: sudo $0" >&2; exit 1; }
   [[ -t 0 && -t 1 ]] || { echo 'Wymagany terminal interaktywny.' >&2; exit 1; }
   install -d -m 700 -- "$LOG_DIR"
   install -m 600 /dev/null "$LOG_FILE"
   trap 'rc=$?; put "$RED" "  ✗ Nieoczekiwany błąd: kod $rc, linia $LINENO. Log: $LOG_FILE"' ERR
 
-  put "$BOLD" "ARCH MAINTENANCE 3.1 — $STAMP"
+  put "$BOLD" "ARCH MAINTENANCE 3.2 — $STAMP"
   preflight
+  if [[ "$mode" == '--backup-only' ]]; then
+    header 'Kopia przed zmianami'
+    note 'Pakiety z AUR mogą budować moduły kernela i initramfs, więc punkt powrotu się przydaje.'
+    confirm 'Zrobić kopię /boot i migawkę?' || { info 'Bez kopii.'; exit 2; }
+    backup_boot
+    create_snapshot
+    return 0
+  fi
   show_updates
   if (( UPDATES == 0 )); then
     header 'Stan systemu'
@@ -350,6 +363,7 @@ main() {
   fi
   show_news
   show_plan
+  STEP1='[1/4] ' STEP2='[2/4] '
   confirm 'Zaczynamy?' || { say ''; info 'Anulowano. W systemie nic się nie zmieniło.'; exit 2; }
 
   backup_boot

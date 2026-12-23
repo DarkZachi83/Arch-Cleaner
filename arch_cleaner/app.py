@@ -47,6 +47,9 @@ class PickScreen(Screen):
     CSS = """
     #intro { padding: 0 1 1 1; }
     SelectionList { height: 1fr; }
+    /* Niezaznaczone pole ma byc puste, a nie z ciemnym X. */
+    SelectionList > .selection-list--button { color: $panel; background: $panel; }
+    SelectionList > .selection-list--button-highlighted { color: $panel; background: $panel; }
     """
     BINDINGS = [
         ("d", "choose('remove')", "Usuń zaznaczone"),
@@ -112,6 +115,7 @@ class ArchCleaner(App):
     """
     BINDINGS = [
         ("u", "upgrade", "Aktualizuj"),
+        ("a", "aur", "AUR"),
         ("f", "flatpak", "Flatpak"),
         ("s", "snapshots", "Migawki"),
         ("o", "orphans", "Osierocone"),
@@ -136,7 +140,7 @@ class ArchCleaner(App):
 
     def check_action(self, action: str, parameters: tuple) -> bool:
         """Na listach wyboru dzialaja tylko ich wlasne skroty (i wyjscie)."""
-        return action not in ("upgrade", "flatpak", "snapshots", "orphans", "pacnew", "refresh") or len(self.screen_stack) < 2
+        return action not in ("upgrade", "aur", "flatpak", "snapshots", "orphans", "pacnew", "refresh") or len(self.screen_stack) < 2
 
     def on_mount(self) -> None:
         table = self.query_one(DataTable)
@@ -179,7 +183,7 @@ class ArchCleaner(App):
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         """Enter otwiera dzialanie wlasciwe dla pozycji."""
-        action = {"updates": self.action_upgrade, "flatpak": self.action_flatpak,
+        action = {"updates": self.action_upgrade, "aur": self.action_aur, "flatpak": self.action_flatpak,
                   "snapshots": self.action_snapshots, "orphans": self.action_orphans,
                   "pacnew": self.action_pacnew}.get(event.row_key.value)
         if action:
@@ -213,15 +217,17 @@ class ArchCleaner(App):
             self.notify("Poczekaj na koniec sprawdzania.", severity="warning")
         return self.busy
 
-    def in_terminal(self, cmd: list[str], after: Callable[[], object] | None = None) -> None:
+    def in_terminal(self, cmd: list[str], after: Callable[[], object] | None = None,
+                    before: Callable[[], bool] | None = None) -> None:
         """Oddaje terminal programowi, zeby jego pytania i kolory dzialaly normalnie."""
         if self.is_busy():
             return
-        before = runtime_stamp()
+        stamp = runtime_stamp()
         with self.suspend():
             try:
-                code = subprocess.run(cmd).returncode
-                print(f"\nZakończono (kod {code}).")
+                if before is None or before():
+                    code = subprocess.run(cmd).returncode
+                    print(f"\nZakończono (kod {code}).")
             except OSError as exc:
                 print(f"\nNie udało się uruchomić {cmd[0]}: {exc}")
             except KeyboardInterrupt:
@@ -232,7 +238,7 @@ class ArchCleaner(App):
                 input("Naciśnij Enter, aby wrócić do Arch Cleaner... ")
             except (EOFError, KeyboardInterrupt):
                 pass
-        if runtime_stamp() != before:
+        if runtime_stamp() != stamp:
             self.exit(message="Zaktualizowano Pythona lub Textual. Uruchom arch-cleaner ponownie.")
             return
         self.action_refresh()
@@ -241,11 +247,38 @@ class ArchCleaner(App):
         if not os.path.exists(ENGINE):
             self.notify(f"Brak {ENGINE}. Uruchom install.sh.", severity="error")
             return
-        if checks.on_battery():
-            self.notify("Laptop działa na baterii. Podłącz zasilacz i spróbuj ponownie.",
-                        title="Aktualizacja wstrzymana", severity="warning", timeout=8)
+        if self.needs_charger():
             return
         self.in_terminal(["sudo", ENGINE])
+
+    def needs_charger(self) -> bool:
+        battery = checks.on_battery()
+        if battery:
+            self.notify("Laptop działa na baterii. Podłącz zasilacz i spróbuj ponownie.",
+                        title="Aktualizacja wstrzymana", severity="warning", timeout=8)
+        return battery
+
+    def action_aur(self) -> None:
+        helper = checks.aur_helper()
+        if not helper or not os.path.exists(ENGINE):
+            self.notify("Potrzebny jest yay albo paru oraz silnik z install.sh.", severity="error")
+            return
+        # Pakiety AUR buduja sie pod biezace biblioteki, wiec najpierw system.
+        if any(i.key == "updates" and i.count for i in self.items):
+            self.notify("Najpierw zaktualizuj system (u), potem AUR.", severity="warning")
+            return
+        if self.needs_charger():
+            return
+        self.in_terminal([helper, "-Sua"], before=self.aur_backup)
+
+    def aur_backup(self) -> bool:
+        """Kopia jest do wyboru, ale gdy sie nie uda, aktualizacja nie rusza."""
+        code = subprocess.run(["sudo", ENGINE, "--backup-only"]).returncode
+        if code not in (0, 2):  # 2 = swiadoma rezygnacja z kopii
+            print("\nKopia się nie udała, więc aktualizacja AUR się nie rozpoczęła.")
+            return False
+        print("\nTeraz AUR. Pakiety tworzą użytkownicy: przejrzyj zmiany, gdy program je pokaże.\n")
+        return True
 
     def action_flatpak(self) -> None:
         if any(i.key == "flatpak" for i in self.items):

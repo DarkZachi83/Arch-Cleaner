@@ -87,6 +87,62 @@ def updates(root: Path) -> Item:
     return Item(key, title, WARN, text, details, len(found), text)
 
 
+# Programy, przez ktore przechodza tresci z internetu: tu zwlekanie jest ryzykowne.
+URGENT = re.compile(
+    r"^(google-chrome|chromium|ungoogled-chromium|brave|firefox|librewolf|zen-browser|vivaldi|opera"
+    r"|microsoft-edge|thunderbird|betterbird|signal-desktop|telegram-desktop|discord|zoom|teams)(-|$)"
+)
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def aur_helper() -> str | None:
+    return next((h for h in ("yay", "paru") if shutil.which(h)), None)
+
+
+def aur(root: Path) -> Item | None:
+    key, title = "aur", "Aktualizacje AUR"
+    helper = aur_helper()
+    if not helper:
+        return None
+    rc, out, err = run([helper, "-Qua"], timeout=120)
+    found = [line for line in lines(ANSI.sub("", out)) if re.match(r"\S+ \S+ -> \S+", line)]
+    if not found:
+        # Kod 1 znaczy i "brak aktualizacji", i "blad"; rozstrzyga tresc komunikatu.
+        if rc not in (0, 1) or re.search(r"error|fail|timeout|no such host|refused", err, re.I):
+            return failed(key, title, ANSI.sub("", err))
+        return Item(key, title, OK, "wszystko aktualne")
+    urgent = [n for n in (line.split()[0] for line in found) if URGENT.match(n)]
+    text = plural(len(found), "aktualizacja", "aktualizacje", "aktualizacji")
+    details = ["Naciśnij a, aby zaktualizować.", "", *found, "",
+               "Pakiety z końcówką -git nie są tu sprawdzane."]
+    if not urgent:
+        return Item(key, title, INFO, text, details, len(found), f"AUR: {len(found)}")
+    names = ", ".join(urgent)
+    return Item(key, title, WARN, f"{text}, w tym pilne",
+                [f"Pilne, bo mają kontakt z internetem: {names}", "", *details], len(found),
+                f"AUR: {len(found)} (pilne: {names})")
+
+
+def flatpak_table(cmd: list[str]) -> list[list[str]] | None:
+    rc, out, _ = run(["flatpak", *cmd], timeout=120)
+    return [line.split("\t") for line in lines(out)] if rc == 0 else None
+
+
+def flatpak_retired() -> dict[str, str]:
+    """Zainstalowane aplikacje wycofane lub bez wsparcia: {aplikacja: powod}."""
+    columns = "--columns=application,branch,options"
+    installed = flatpak_table(["list", "--app", columns]) or []
+    # Bez --all flatpak przemilcza wycofane aplikacje.
+    remote = flatpak_table(["remote-ls", "--all", "--app", columns]) or []
+    mine = {tuple(row[:2]) for row in installed}
+    retired = {}
+    for row in installed + remote:
+        m = re.search(r"\beol=(.*?)(?:,eol-rebase=(\S+))?$", row[2]) if len(row) > 2 else None
+        if m and tuple(row[:2]) in mine:
+            retired[row[0]] = m[1] + (f" Następca: {m[2]}" if m[2] else "")
+    return retired
+
+
 def flatpak(root: Path) -> Item | None:
     key, title = "flatpak", "Flatpak"
     if not shutil.which("flatpak"):
@@ -95,10 +151,18 @@ def flatpak(root: Path) -> Item | None:
     if rc != 0:
         return failed(key, title, err)
     found = lines(out)
-    if not found:
-        return Item(key, title, OK, "wszystko aktualne")
-    text = plural(len(found), "aktualizacja", "aktualizacje", "aktualizacji")
-    return Item(key, title, INFO, text, found, len(found), f"Flatpak: {len(found)}")
+    retired = flatpak_retired()
+    text = plural(len(found), "aktualizacja", "aktualizacje", "aktualizacji") if found else "wszystko aktualne"
+    notice = [f"Flatpak: {len(found)}"] if found else []
+    if not retired:
+        return Item(key, title, INFO if found else OK, text, found, len(found), *notice)
+    gone = plural(len(retired), "wycofana aplikacja", "wycofane aplikacje", "wycofanych aplikacji")
+    details = ["Wycofane, bez poprawek bezpieczeństwa. Poszukaj zamiennika:"]
+    for name, why in retired.items():
+        details += ["", name, f"  {why}"]
+    if found:
+        details += ["", "Aktualizacje:", *found]
+    return Item(key, title, WARN, f"{text}, {gone}" if found else gone, details, len(found), *notice)
 
 
 def last_upgrade(root: Path) -> Item:
@@ -151,6 +215,36 @@ def kernel(root: Path) -> Item:
     if reboot:
         return Item("kernel", "Kernel i sterowniki", WARN, "potrzebny restart", reboot, 1, "potrzebny restart")
     return Item("kernel", "Kernel i sterowniki", OK, release)
+
+
+def dkms(root: Path) -> Item | None:
+    """Czy kazdy modul DKMS zbudowal sie dla kazdego zainstalowanego kernela."""
+    key, title = "dkms", "Moduły DKMS"
+    if not shutil.which("dkms"):
+        return None
+    rc, out, err = run(["dkms", "status"])
+    if rc != 0:
+        return failed(key, title, err)
+    modules: dict[str, set[str]] = {}
+    for line in lines(out):
+        m = re.match(r"([^/,:]+)/[^,:]+(?:, ([^,:]+), [^,:]+)?: (\w+)", line)
+        if m:
+            ready = modules.setdefault(m[1], set())
+            if m[2] and m[3] == "installed":
+                ready.add(m[2])
+    if not modules:
+        return None
+    kernels = sorted(p.parent.name for p in (root / "usr/lib/modules").glob("*/pkgbase"))
+    missing = [(name, k) for name, ready in sorted(modules.items()) for k in kernels if k not in ready]
+    if not missing:
+        return Item(key, title, OK, plural(len(modules), "moduł gotowy", "moduły gotowe", "modułów gotowych"), lines(out))
+    names = ", ".join(sorted({name for name, _ in missing}))
+    return Item(key, title, WARN, f"niezbudowane: {names}",
+                [*(f"{name}: brak dla kernela {k}" for name, k in missing), "",
+                 "Te urządzenia lub programy nie zadziałają po starcie tego kernela.",
+                 "Spróbuj: sudo dkms autoinstall -k KERNEL",
+                 "Potrzebny jest też pakiet nagłówków kernela, np. linux-headers."],
+                len(missing), f"moduł niezbudowany: {names}")
 
 
 # typ systemu plikow -> port, na ktorym powinien odpowiadac serwer
@@ -322,8 +416,13 @@ def snapshots_item(data: dict) -> Item:
 
 
 def foreign(root: Path) -> Item:
-    return package_list("foreign", "Spoza repozytoriów", "-Qmq",
-                        "Np. z AUR. pacman -Syu ich nie aktualizuje.")
+    item = package_list("foreign", "Spoza repozytoriów", "-Qmq",
+                        "Np. z AUR. Ich aktualizacje pokazuje pozycja „Aktualizacje AUR”.")
+    debug = [name for name in item.details if name.endswith("-debug")]
+    if debug:
+        item.details = ["Zbędne pakiety dla programistów:", *debug,
+                        f"Usuń: sudo pacman -Rns {' '.join(debug)}", "", *item.details]
+    return item
 
 
 def disk(root: Path) -> Item:
@@ -366,7 +465,7 @@ def size(mib: float) -> str:
 
 
 CHECKS: tuple[Callable[[Path], Item | None], ...] = (
-    updates, flatpak, last_upgrade, kernel, services, network_mounts, pacnew, orphans, snapshots, foreign, disk, cache,
+    updates, aur, flatpak, last_upgrade, kernel, dkms, services, network_mounts, pacnew, orphans, snapshots, foreign, disk, cache,
 )
 
 
