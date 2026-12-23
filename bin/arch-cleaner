@@ -1,0 +1,10 @@
+#!/usr/bin/python -I
+# Systemowy Python (-I), zeby pyenv/venv i PYTHONPATH nie zmienily bibliotek.
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, "/usr/local/lib/arch-cleaner")
+
+from arch_cleaner.__main__ import main
+
+sys.exit(main())

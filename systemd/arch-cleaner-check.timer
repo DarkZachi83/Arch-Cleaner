@@ -1,0 +1,9 @@
+[Unit]
+Description=Arch Cleaner: okresowe sprawdzanie stanu systemu
+
+[Timer]
+OnStartupSec=2min
+OnUnitActiveSec=4h
+
+[Install]
+WantedBy=timers.target

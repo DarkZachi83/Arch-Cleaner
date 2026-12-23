@@ -1,0 +1,148 @@
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from arch_cleaner import checks, state  # noqa: E402
+from arch_cleaner.checks import ERROR, INFO, OK, UNKNOWN, WARN, Item  # noqa: E402
+
+
+def fake(**answers):
+    """Podstawia odpowiedzi programow: nazwa -> (kod, stdout, stderr)."""
+    return mock.patch.object(checks, "run", lambda cmd, timeout=60: answers.get(cmd[0], (127, "", "brak")))
+
+
+class Temp(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        env = mock.patch.dict(os.environ, XDG_CACHE_HOME=str(self.root / "cache"))
+        env.start()
+        self.addCleanup(env.stop)
+
+    def put(self, path, text=""):
+        p = self.root / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+
+class ChecksTest(Temp):
+    def test_plural(self):
+        got = [checks.plural(n, "plik", "pliki", "plików").split()[1] for n in (0, 1, 2, 5, 12, 22, 25)]
+        self.assertEqual(got, ["plików", "plik", "pliki", "plików", "plików", "pliki", "plików"])
+
+    def test_updates(self):
+        with fake(checkupdates=(0, "linux 7.3 -> 7.4\nvim 1 -> 2\n", "")):
+            item = checks.updates(self.root)
+        self.assertEqual((item.level, item.count, item.notice), (WARN, 2, "2 aktualizacje (w tym kernel)"))
+        with fake(checkupdates=(2, "", "")):
+            self.assertEqual(checks.updates(self.root).level, OK)
+        with fake(checkupdates=(1, "", "offline")):
+            self.assertEqual(checks.updates(self.root).level, UNKNOWN)
+
+    def test_packages_empty_vs_error(self):
+        with fake(pacman=(1, "", "")):
+            self.assertEqual(checks.orphans(self.root).level, OK)
+        with fake(pacman=(1, "", "error: db")):
+            self.assertEqual(checks.orphans(self.root).level, UNKNOWN)
+        with fake(pacman=(0, "a\nb\n", "")):
+            self.assertEqual(checks.orphans(self.root).level, INFO)
+
+    def test_kernel(self):
+        rel = os.uname().release
+        nvidia = (0, "nvidia-utils 610.43.02-1\n", "")
+        with fake():
+            self.assertEqual(checks.kernel(self.root).summary, "potrzebny restart")
+        self.put(f"usr/lib/modules/{rel}/pkgbase", "linux")
+        with fake():
+            self.assertEqual(checks.kernel(self.root).level, OK)
+        with fake(pacman=nvidia):
+            self.assertEqual(checks.kernel(self.root).level, ERROR)
+        self.put(f"usr/lib/modules/{rel}/extramodules/nvidia.ko.zst")
+        line = "NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  {}  Release Build\nGCC version: 16.1.1\n"
+        self.put("proc/driver/nvidia/version", line.format("610.43.02"))
+        with fake(pacman=nvidia):
+            self.assertEqual(checks.kernel(self.root).level, OK)
+        self.put("proc/driver/nvidia/version", line.format("600.10"))
+        with fake(pacman=nvidia):
+            self.assertEqual(checks.kernel(self.root).level, WARN)
+
+    def test_last_upgrade(self):
+        day = time.strftime("%Y-%m-%d")
+        self.put("var/log/pacman.log", f"[2020-01-01T10:00:00+0100] [ALPM] upgraded a (1 -> 2)\n"
+                 f"[{day}T11:22:33+0100] [ALPM] upgraded b (1 -> 2)\n[{day}T12:00:00+0100] [PACMAN] x\n")
+        self.assertEqual(checks.last_upgrade(self.root).summary, f"{day} 11:22 (dzisiaj)")
+
+    def test_battery(self):
+        self.assertFalse(checks.on_battery(self.root))
+        self.put("sys/class/power_supply/ACAD/type", "Mains\n")
+        self.put("sys/class/power_supply/ACAD/online", "0\n")
+        self.assertTrue(checks.on_battery(self.root))
+        self.put("sys/class/power_supply/ACAD/online", "1\n")
+        self.assertFalse(checks.on_battery(self.root))
+
+    def test_broken_check_does_not_stop_others(self):
+        def boom(root):
+            raise RuntimeError("x")
+        with mock.patch.object(checks, "CHECKS", (boom, checks.cache)):
+            self.assertEqual(len(checks.collect(self.root)), 2)
+
+
+class StateTest(Temp):
+    def test_offline_keeps_previous_result(self):
+        state.save([Item("updates", "A", WARN, "3", notice="3 aktualizacje", checked_at=5.0)])
+        items = state.save([Item("updates", "A", UNKNOWN, "?")])
+        self.assertEqual((items[0].summary, items[0].checked_at), ("3", 5.0))
+        self.assertIn("3 aktualizacje", (state.cache_dir() / "notice").read_text())
+
+    def test_quiet_when_nothing_to_do(self):
+        state.save([Item("a", "A", OK, "ok")])
+        self.assertEqual((state.cache_dir() / "notice").read_text(), "")
+
+    def test_corrupt_state(self):
+        state.write(state.cache_dir() / "state.json", "{zepsute")
+        self.assertEqual(state.load(), [])
+
+
+try:
+    from arch_cleaner import app as ui
+except ImportError:
+    ui = None
+
+
+@unittest.skipUnless(ui, "brak python-textual")
+class AppTest(unittest.IsolatedAsyncioTestCase, Temp):
+    ITEMS = [Item("updates", "Aktualizacje", WARN, "2 [x]", ["linux 1 -> 2 [/b]"], 2), Item("disk", "Dysk", OK, "ok")]
+
+    async def test_navigation_and_battery_block(self):
+        with mock.patch.object(checks, "collect", lambda: self.ITEMS):
+            app = ui.ArchCleaner()
+            async with app.run_test(size=(120, 30)) as pilot:
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                self.assertEqual(app.query_one(ui.DataTable).row_count, 2)
+                self.assertFalse(app.busy)
+                await pilot.press("down")
+                self.assertEqual(app.query_one(ui.DataTable).cursor_row, 1)
+                with mock.patch.object(ui, "ENGINE", "/bin/true"), \
+                     mock.patch.object(checks, "on_battery", lambda: True), \
+                     mock.patch.object(app, "in_terminal") as term:
+                    await pilot.press("u")
+                    await pilot.pause()
+                    term.assert_not_called()
+                with mock.patch.object(ui, "ENGINE", "/bin/true"), \
+                     mock.patch.object(checks, "on_battery", lambda: False), \
+                     mock.patch.object(app, "in_terminal") as term:
+                    await pilot.press("u")
+                    await pilot.pause()
+                    term.assert_called_once_with(["sudo", "/bin/true"])
+
+
+if __name__ == "__main__":
+    unittest.main()

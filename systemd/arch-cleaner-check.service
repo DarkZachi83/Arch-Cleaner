@@ -1,0 +1,7 @@
+[Unit]
+Description=Arch Cleaner: sprawdzenie stanu systemu (tylko odczyt)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/arch-cleaner check
+Nice=10
