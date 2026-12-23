@@ -29,7 +29,16 @@ Nowa wersja: `git pull && ./install.sh`. Usunięcie: `./uninstall.sh`.
 | `arch-cleaner status` | stan jako zwykły tekst |
 | `sudo arch-cleaner-update` | sama aktualizacja; działa też bez Pythona |
 
-Klawisze: `u` aktualizuj system, `f` aktualizuj Flatpak, `r` sprawdź ponownie, `q` wyjdź.
+Klawisze: `u` aktualizuj system, `f` aktualizuj Flatpak, `s` migawki, `o` osierocone
+pakiety, `r` odśwież, `q` wyjdź. Na listach: spacja zaznacza, `d` usuwa, `k` zachowuje
+pakiet na stałe, Esc wraca.
+
+### Zasady usuwania migawek
+
+- Tylko migawki utworzone przez ten program, zawsze razem z ich kopią `/boot`.
+- Domyślnie zostaje 5 najnowszych par; dwóch najnowszych nie da się usunąć.
+- Migawka bazowa (`BASELINE` w `scripts/arch-retention.py`) jest chroniona.
+- Uszkodzona lub brakująca kopia `/boot` blokuje całe usuwanie do wyjaśnienia.
 
 Timer użytkownika sprawdza stan 2 minuty po zalogowaniu i potem co 4 godziny.
 Pierwsza konsola dnia pokazuje jedną linijkę, jeśli coś wymaga uwagi.
@@ -39,12 +48,13 @@ Pierwsza konsola dnia pokazuje jedną linijkę, jeśli coś wymaga uwagi.
 - `arch_cleaner/checks.py` — kontrole, tylko odczyt, bez roota
 - `arch_cleaner/state.py` — zapamiętany wynik i powiadomienie (`~/.cache/arch-cleaner`)
 - `arch_cleaner/app.py` — interfejs
-- `scripts/system-update.sh` — silnik aktualizacji, jedyna część uruchamiana przez `sudo`
+- `scripts/system-update.sh` — silnik aktualizacji, uruchamiany przez `sudo`
+- `scripts/arch-retention.py` — lista i usuwanie migawek, uruchamiany przez `sudo`
 
 Testy: `python -m unittest discover -s tests`
 
 ## Plan
 
 - [x] Etap 1: ekran stanu, powiadomienie, uruchamianie aktualizacji
-- [ ] Etap 2: stare migawki razem z kopiami `/boot`, osierocone pakiety
+- [x] Etap 2: stare migawki razem z kopiami `/boot`, osierocone pakiety
 - [ ] Etap 3: scalanie plików `.pacnew`

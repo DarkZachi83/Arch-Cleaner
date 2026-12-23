@@ -50,6 +50,16 @@ def notice(items: list[Item]) -> str:
     return f"{' • '.join(parts)} → wpisz: arch-cleaner  [{time.strftime('%d.%m %H:%M')}]"
 
 
+def put(item: Item) -> list[Item]:
+    """Podmienia jedna pozycje, reszte zostawia bez zmian."""
+    items = load()
+    if any(i.key == item.key for i in items):
+        items = [item if i.key == item.key else i for i in items]
+    else:
+        items.append(item)
+    return save(items)
+
+
 def save(items: list[Item]) -> list[Item]:
     items = merge(items, load())
     write(cache_dir() / "state.json", json.dumps([asdict(i) for i in items], ensure_ascii=False, indent=1))

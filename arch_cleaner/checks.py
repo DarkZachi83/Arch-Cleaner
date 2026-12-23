@@ -196,7 +196,57 @@ def package_list(key: str, title: str, flag: str, hint: str) -> Item:
 
 def orphans(root: Path) -> Item:
     return package_list("orphans", "Osierocone pakiety", "-Qdtq",
-                        "Nic ich już nie wymaga. Przejrzyj listę, zanim coś usuniesz.")
+                        "Nic ich już nie wymaga. Naciśnij o, aby wybrać, co usunąć lub zachować.")
+
+
+# Usuniecie tych pakietow moze odebrac start systemu, siec, grafike lub sudo.
+CRITICAL = re.compile(
+    r"^(base|bash|zsh|sudo|glibc|systemd.*|linux.*|mkinitcpio.*|pacman.*|(intel|amd)-ucode|nvidia.*"
+    r"|mesa|btrfs-progs|dosfstools|e2fsprogs|cryptsetup|timeshift|networkmanager|iwd|wpa_supplicant"
+    r"|plasma-desktop|plasma-workspace|kwin|sddm|python|python-textual)$"
+)
+
+
+def orphan_packages() -> list[tuple[str, str, str]]:
+    """[(nazwa, rozmiar, opis)] pakietow, ktorych nic nie wymaga."""
+    rc, out, _ = run(["pacman", "-Qdtq"])
+    names = lines(out)
+    if rc != 0 or not names:
+        return []
+    info: dict[str, tuple[str, str]] = {}
+    for block in run(["pacman", "-Qi", *names])[1].split("\n\n"):
+        f = dict(re.findall(r"^(Name|Description|Installed Size)\s*: (.*)$", block, re.M))
+        if "Name" in f:
+            info[f["Name"]] = (f.get("Installed Size", ""), f.get("Description", ""))
+    return [(n, *info.get(n, ("", ""))) for n in names]
+
+
+def removal_plan(names: list[str]) -> tuple[list[str], str]:
+    """Symulacja pacman -Rns: (wszystkie usuwane pakiety, blad). Niczego nie zmienia."""
+    rc, out, err = run(["pacman", "-Rns", "--print", "--print-format", "%n", "--", *names])
+    return (lines(out), "") if rc == 0 else ([], err.strip() or f"pacman: kod {rc}")
+
+
+def snapshots(root: Path) -> Item:
+    """Bez roota nie da sie ich odczytac; prawdziwy wynik zapisuje ekran migawek."""
+    return Item("snapshots", "Migawki", UNKNOWN, "naciśnij s, aby sprawdzić",
+                ["Odczyt migawek Timeshift wymaga hasła sudo."])
+
+
+def snapshots_item(data: dict) -> Item:
+    snaps = data["snapshots"]
+    old = [s for s in snaps if s["role"] == "candidate"]
+    total = plural(len(snaps), "migawka", "migawki", "migawek")
+    details = [f"{s['name']}  {s['text']}" for s in snaps]
+    if data["stray"]:
+        details += ["", "Kopie /boot bez migawki (program ich nie usuwa):", *data["stray"]]
+    if data["blocked"]:
+        return Item("snapshots", "Migawki", WARN, f"{total}, usuwanie zablokowane",
+                    [data["blocked"], "", *details], notice="migawki wymagają przeglądu")
+    if not old:
+        return Item("snapshots", "Migawki", OK, f"{total}, nic do usunięcia", details)
+    text = plural(len(old), "stara migawka", "stare migawki", "starych migawek")
+    return Item("snapshots", "Migawki", WARN, f"{total}, w tym {text}", details, len(old), text)
 
 
 def foreign(root: Path) -> Item:
@@ -244,7 +294,7 @@ def size(mib: float) -> str:
 
 
 CHECKS: tuple[Callable[[Path], Item | None], ...] = (
-    updates, flatpak, last_upgrade, kernel, services, pacnew, orphans, foreign, disk, cache,
+    updates, flatpak, last_upgrade, kernel, services, pacnew, orphans, snapshots, foreign, disk, cache,
 )
 
 

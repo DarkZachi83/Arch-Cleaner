@@ -1,4 +1,7 @@
+import hashlib
+import importlib.util
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -94,6 +97,80 @@ class ChecksTest(Temp):
             self.assertEqual(len(checks.collect(self.root)), 2)
 
 
+_spec = importlib.util.spec_from_file_location(
+    "retention", Path(__file__).resolve().parent.parent / "scripts/arch-retention.py")
+retention = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(retention)
+
+
+class RetentionTest(Temp):
+    def setUp(self):
+        super().setUp()
+        self.snaps = [(retention.BASELINE, "O  baza"), ("2026-04-01_00-00-00", "D  ")]
+        self.stubborn = False
+        for day in range(1, 8):
+            stamp = f"2026-05-0{day}_10-00-00"
+            name = f"boot-{stamp}.tar.gz"
+            self.put(name, stamp)
+            self.put(name + ".sha256", hashlib.sha256(stamp.encode()).hexdigest() + f"  {self.root / name}\n")
+            self.snaps.append((f"2026-05-0{day}_10-00-09", f"O  Przed aktualizacja pacman {stamp}; boot: {name}"))
+        for p in (mock.patch.object(retention.subprocess, "run", self.timeshift),
+                  mock.patch.object(retention.sys, "stdin", mock.Mock(isatty=lambda: True)),
+                  mock.patch("builtins.print")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def timeshift(self, cmd, **kw):
+        if "--delete" in cmd and not self.stubborn:
+            self.snaps = [s for s in self.snaps if s[0] != cmd[cmd.index("--snapshot") + 1]]
+        return subprocess.CompletedProcess(cmd, 0, self.listing(), "")
+
+    def listing(self):
+        return "Num     Name                 Tags  Description\n" + "".join(
+            f"{i}    >  {n}  {t}\n" for i, (n, t) in enumerate(self.snaps))
+
+    def delete(self, names, answer=retention.CONFIRM):
+        with mock.patch("builtins.input", return_value=answer):
+            return retention.delete(self.root, 5, names)
+
+    def archives(self):
+        return len(list(self.root.glob("boot-*.tar.gz")))
+
+    def test_roles(self):
+        roles = [s["role"] for s in retention.as_data(self.listing(), self.root, 5)["snapshots"]]
+        self.assertEqual(roles, ["baseline", "other", "candidate", "candidate", "kept", "kept", "kept", "newest", "newest"])
+
+    def test_apply_keeps_five(self):
+        self.assertEqual(self.delete(None), 0)
+        self.assertEqual((self.archives(), len(self.snaps)), (5, 7))
+
+    def test_chosen_pair(self):
+        self.assertEqual(self.delete(["2026-05-03_10-00-09"]), 0)
+        self.assertEqual((self.archives(), len(self.snaps)), (6, 8))
+
+    def test_refuses_protected_foreign_and_newest(self):
+        for name in (retention.BASELINE, "2026-04-01_00-00-00", "2026-05-06_10-00-09", "2026-05-07_10-00-09", "--all"):
+            self.assertEqual(self.delete(["2026-05-01_10-00-09", name]), 1, name)
+        self.assertEqual((self.archives(), len(self.snaps)), (7, 9))
+
+    def test_cancel(self):
+        self.assertEqual(self.delete(None, "tak"), 2)
+        self.assertEqual(len(self.snaps), 9)
+
+    def test_blocked_by_bad_archive_or_missing_baseline(self):
+        self.put("boot-2026-05-04_10-00-00.tar.gz", "zepsute")
+        self.assertEqual(self.delete(None), 1)
+        self.put("boot-2026-05-04_10-00-00.tar.gz", "2026-05-04_10-00-00")
+        self.snaps.pop(0)
+        self.assertEqual(self.delete(None), 1)
+        self.assertEqual(self.archives(), 7)
+
+    def test_archive_stays_when_snapshot_survives(self):
+        self.stubborn = True
+        self.assertEqual(self.delete(None), 1)
+        self.assertEqual(self.archives(), 7)
+
+
 class StateTest(Temp):
     def test_offline_keeps_previous_result(self):
         state.save([Item("updates", "A", WARN, "3", notice="3 aktualizacje", checked_at=5.0)])
@@ -142,6 +219,38 @@ class AppTest(unittest.IsolatedAsyncioTestCase, Temp):
                     await pilot.press("u")
                     await pilot.pause()
                     term.assert_called_once_with(["sudo", "/bin/true"])
+
+    async def test_orphans_screen(self):
+        found = [("gtest", "5 MiB", "testy [x]"), ("intel-ucode", "9 MiB", "mikrokod")]
+        with mock.patch.object(checks, "collect", lambda: self.ITEMS), \
+             mock.patch.object(checks, "orphan_packages", lambda: found), \
+             mock.patch.object(checks, "removal_plan", lambda names: (names, "")):
+            app = ui.ArchCleaner()
+            async with app.run_test(size=(120, 30)) as pilot:
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                with mock.patch.object(app, "in_terminal") as term:
+                    await pilot.press("o")
+                    await pilot.pause()
+                    await pilot.press("u", "o", "s")  # skroty glownego okna tu nie dzialaja
+                    term.assert_not_called()
+                    self.assertEqual(len(app.screen_stack), 2)
+                    await pilot.press("d")  # nic nie zaznaczono
+                    self.assertIsInstance(app.screen, ui.PickScreen)
+                    await pilot.press("space", "d")
+                    await pilot.pause()
+                    term.assert_called_once_with(["sudo", "pacman", "-Rns", "--", "gtest"])
+                    term.reset_mock()
+                    await pilot.press("o")
+                    await pilot.pause()
+                    await pilot.press("down", "space", "d")  # wazny pakiet
+                    await pilot.pause()
+                    term.assert_not_called()
+                    await pilot.press("o")
+                    await pilot.pause()
+                    await pilot.press("down", "space", "k")
+                    await pilot.pause()
+                    term.assert_called_once_with(["sudo", "pacman", "-D", "--asexplicit", "--", "intel-ucode"])
 
 
 if __name__ == "__main__":

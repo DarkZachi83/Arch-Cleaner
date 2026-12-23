@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import time
+from collections.abc import Callable
 
 import textual
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, VerticalScroll
-from textual.widgets import DataTable, Footer, Header, Static
+from textual.content import Content
+from textual.screen import Screen
+from textual.widgets import DataTable, Footer, Header, SelectionList, Static
+from textual.widgets.selection_list import Selection
 
 from . import __version__, checks, state
 
 ENGINE = "/usr/local/sbin/arch-cleaner-update"
+RETENTION = "/usr/local/sbin/arch-retention.py"
 MARKS = {
     checks.OK: ("✓", "green"),
     checks.INFO: ("•", "blue"),
@@ -34,6 +40,66 @@ def runtime_stamp() -> tuple:
     return mtime(os.__file__), mtime(textual.__file__)
 
 
+class PickScreen(Screen):
+    """Lista do zaznaczania. Zwraca (akcja, zaznaczone) albo None."""
+
+    CSS = """
+    #intro { padding: 0 1 1 1; }
+    SelectionList { height: 1fr; }
+    """
+    BINDINGS = [
+        ("d", "choose('remove')", "Usuń zaznaczone"),
+        ("k", "choose('keep')", "Zachowaj na stałe"),
+        ("escape", "back", "Wróć"),
+    ]
+
+    def __init__(self, title: str, intro: str, options: list[Selection], can_keep: bool) -> None:
+        super().__init__()
+        self.heading, self.intro, self.options, self.can_keep = title, intro, options, can_keep
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        yield Static(Text.assemble((self.heading + "\n", "bold"), self.intro, "\nSpacja zaznacza, strzałki przewijają."), id="intro")
+        yield SelectionList(*self.options)
+        yield Footer()
+
+    def on_mount(self) -> None:
+        self.query_one(SelectionList).focus()
+
+    def check_action(self, action: str, parameters: tuple) -> bool:
+        return self.can_keep or (action, parameters) != ("choose", ("keep",))
+
+    def action_choose(self, what: str) -> None:
+        chosen = list(self.query_one(SelectionList).selected)
+        if chosen:
+            self.dismiss((what, chosen))
+        else:
+            self.notify("Najpierw zaznacz coś spacją.", severity="warning")
+
+    def action_back(self) -> None:
+        self.dismiss(None)
+
+
+ROLES = {
+    "candidate": "stara, do usunięcia",
+    "kept": "jedna z najnowszych",
+    "newest": "chroniona: najnowsza",
+    "baseline": "chroniona: bazowa",
+    "incomplete": "zablokowana: brak lub uszkodzona kopia /boot",
+    "other": "obca: nie z tego programu",
+}
+
+
+def snapshot_options(data: dict) -> list[Selection]:
+    options = []
+    for s in reversed(data["snapshots"]):
+        free = s["role"] in ("candidate", "kept") and not data["blocked"]
+        size = f"  /boot {checks.size(s['archive_bytes'] / 1024**2)}" if s["archive_bytes"] else ""
+        options.append(Selection(Content(f"{s['name']}  {ROLES[s['role']]}{size}"), s["name"],
+                                 free and s["role"] == "candidate", disabled=not free))
+    return options
+
+
 class ArchCleaner(App):
     TITLE = "Arch Cleaner"
     SUB_TITLE = __version__
@@ -44,9 +110,11 @@ class ArchCleaner(App):
     #status { height: 1; padding: 0 1; color: $text-muted; }
     """
     BINDINGS = [
-        ("u", "upgrade", "Aktualizuj system"),
-        ("f", "flatpak", "Aktualizuj Flatpak"),
-        ("r", "refresh", "Sprawdź ponownie"),
+        ("u", "upgrade", "Aktualizuj"),
+        ("f", "flatpak", "Flatpak"),
+        ("s", "snapshots", "Migawki"),
+        ("o", "orphans", "Osierocone"),
+        ("r", "refresh", "Odśwież"),
         ("q", "quit", "Wyjdź"),
     ]
 
@@ -63,6 +131,10 @@ class ArchCleaner(App):
                 yield Static(id="details")
         yield Static(id="status")
         yield Footer()
+
+    def check_action(self, action: str, parameters: tuple) -> bool:
+        """Na listach wyboru dzialaja tylko ich wlasne skroty (i wyjscie)."""
+        return action not in ("upgrade", "flatpak", "snapshots", "orphans", "refresh") or len(self.screen_stack) < 2
 
     def on_mount(self) -> None:
         table = self.query_one(DataTable)
@@ -103,6 +175,13 @@ class ArchCleaner(App):
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         self.show_details(event.cursor_row)
 
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        """Enter otwiera dzialanie wlasciwe dla pozycji."""
+        action = {"updates": self.action_upgrade, "flatpak": self.action_flatpak,
+                  "snapshots": self.action_snapshots, "orphans": self.action_orphans}.get(event.row_key.value)
+        if action:
+            action()
+
     # ------------------------------------------------------------------- akcje
     def action_refresh(self) -> None:
         if self.busy:
@@ -126,10 +205,14 @@ class ArchCleaner(App):
             self.show_items(items)
         self.set_status(message)
 
-    def in_terminal(self, cmd: list[str]) -> None:
-        """Oddaje terminal programowi, zeby jego pytania i kolory dzialaly normalnie."""
+    def is_busy(self) -> bool:
         if self.busy:
             self.notify("Poczekaj na koniec sprawdzania.", severity="warning")
+        return self.busy
+
+    def in_terminal(self, cmd: list[str], after: Callable[[], object] | None = None) -> None:
+        """Oddaje terminal programowi, zeby jego pytania i kolory dzialaly normalnie."""
+        if self.is_busy():
             return
         before = runtime_stamp()
         with self.suspend():
@@ -140,6 +223,8 @@ class ArchCleaner(App):
                 print(f"\nNie udało się uruchomić {cmd[0]}: {exc}")
             except KeyboardInterrupt:
                 print("\nPrzerwano.")
+            if after:
+                after()
             try:
                 input("Naciśnij Enter, aby wrócić do Arch Cleaner... ")
             except (EOFError, KeyboardInterrupt):
@@ -164,3 +249,69 @@ class ArchCleaner(App):
             self.in_terminal(["flatpak", "update"])
         else:
             self.notify("Flatpak nie jest zainstalowany.")
+
+    # ----------------------------------------------------------------- migawki
+    def read_snapshots(self) -> dict | None:
+        """Pyta skrypt retencji o liste. Wolaj tylko przy oddanym terminalu (haslo sudo)."""
+        print("Odczytuję migawki i sprawdzam sumy kontrolne kopii /boot...")
+        try:
+            p = subprocess.run(["sudo", RETENTION, "--json"], stdout=subprocess.PIPE, text=True)
+            data = json.loads(p.stdout) if p.returncode == 0 else None
+        except (OSError, ValueError, KeyboardInterrupt):
+            data = None
+        if data is not None:
+            self.items = state.put(checks.snapshots_item(data))
+        return data
+
+    def action_snapshots(self) -> None:
+        if self.is_busy():
+            return
+        if not os.path.exists(RETENTION):
+            self.notify(f"Brak {RETENTION}. Uruchom install.sh.", severity="error")
+            return
+        with self.suspend():
+            data = self.read_snapshots()
+            if data is None:
+                try:
+                    input("Nie udało się odczytać migawek. Naciśnij Enter... ")
+                except (EOFError, KeyboardInterrupt):
+                    pass
+        if data is None:
+            return
+        self.show_items(self.items)
+        intro = (f"Usuwana jest migawka razem ze swoją kopią /boot. Zaznaczyłem starsze niż {data['keep']} najnowszych."
+                 if not data["blocked"] else f"Usuwanie zablokowane: {data['blocked']}")
+        self.push_screen(PickScreen("Migawki Timeshift", intro, snapshot_options(data), False), self.snapshots_chosen)
+
+    def snapshots_chosen(self, result: tuple[str, list[str]] | None) -> None:
+        if result:
+            self.in_terminal(["sudo", RETENTION, "--delete", *result[1]], after=self.read_snapshots)
+
+    # ------------------------------------------------------ osierocone pakiety
+    def action_orphans(self) -> None:
+        if self.is_busy():
+            return
+        found = checks.orphan_packages()
+        if not found:
+            self.notify("Brak osieroconych pakietów.")
+            return
+        options = [Selection(Content(f"{name:<28} {size:>11}  {'WAŻNY! ' if checks.CRITICAL.match(name) else ''}{about}"), name)
+                   for name, size, about in found]
+        intro = "Nic ich nie wymaga, ale możesz ich używać. „Zachowaj na stałe” usuwa pakiet z tej listy, nie z systemu."
+        self.push_screen(PickScreen("Osierocone pakiety", intro, options, True), self.orphans_chosen)
+
+    def orphans_chosen(self, result: tuple[str, list[str]] | None) -> None:
+        if not result:
+            return
+        what, names = result
+        if what == "keep":
+            self.in_terminal(["sudo", "pacman", "-D", "--asexplicit", "--", *names])
+            return
+        plan, error = checks.removal_plan(names)
+        critical = [n for n in plan if checks.CRITICAL.match(n)]
+        if error or critical:
+            self.notify(error or f"Usunięcie objęłoby ważne pakiety: {', '.join(critical)}. Zachowaj je na stałe.",
+                        title="Nic nie usunięto", severity="error", timeout=12, markup=False)
+            return
+        # pacman sam pokaze pelna liste i zapyta o zgode.
+        self.in_terminal(["sudo", "pacman", "-Rns", "--", *names])
