@@ -12,6 +12,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .i18n import language, plural, tr
+
 OK, INFO, WARN, ERROR, UNKNOWN = "ok", "info", "warn", "error", "unknown"
 
 # Pakiety, po ktorych aktualizacji warto zaplanowac restart.
@@ -32,6 +34,7 @@ class Item:
     count: int = 0
     notice: str = ""  # fragment powiadomienia w konsoli; pusty = nie zawracaj glowy
     checked_at: float = field(default_factory=time.time)
+    lang: str = field(default_factory=language)
 
 
 def run(cmd: list[str], timeout: int = 60) -> tuple[int, str, str]:
@@ -42,9 +45,9 @@ def run(cmd: list[str], timeout: int = 60) -> tuple[int, str, str]:
             stdin=subprocess.DEVNULL, env={**os.environ, "LC_ALL": "C.UTF-8"},
         )
     except FileNotFoundError:
-        return 127, "", f"brak programu: {cmd[0]}"
+        return 127, "", tr("brak programu: {}", cmd[0])
     except subprocess.TimeoutExpired:
-        return 124, "", f"przekroczono limit czasu ({timeout} s)"
+        return 124, "", tr("przekroczono limit czasu ({} s)", timeout)
     return p.returncode, p.stdout, p.stderr
 
 
@@ -52,29 +55,18 @@ def lines(text: str) -> list[str]:
     return [line for line in text.splitlines() if line.strip()]
 
 
-def plural(n: int, one: str, few: str, many: str) -> str:
-    """Polska odmiana: 1 plik, 2 pliki, 5 plikow, 12 plikow, 22 pliki."""
-    if n == 1:
-        word = one
-    elif n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14):
-        word = few
-    else:
-        word = many
-    return f"{n} {word}"
-
-
 def failed(key: str, title: str, reason: str) -> Item:
-    return Item(key, title, UNKNOWN, "nie udało się sprawdzić", [reason.strip() or "brak szczegółów"])
+    return Item(key, title, UNKNOWN, tr("nie udało się sprawdzić"), [reason.strip() or tr("brak szczegółów")])
 
 
 # ------------------------------------------------------------------ kontrole
 def updates(root: Path) -> Item:
-    key, title = "updates", "Aktualizacje"
+    key, title = "updates", tr("Aktualizacje")
     rc, out, err = run(["checkupdates"], timeout=180)
     if rc == 127:
-        return failed(key, title, "Zainstaluj pacman-contrib: sudo pacman -S pacman-contrib")
+        return failed(key, title, tr("Zainstaluj pacman-contrib: sudo pacman -S pacman-contrib"))
     if rc == 2:
-        return Item(key, title, OK, "system aktualny")
+        return Item(key, title, OK, tr("system aktualny"))
     if rc != 0:
         return failed(key, title, err)
     found = lines(out)
@@ -82,8 +74,8 @@ def updates(root: Path) -> Item:
     text = plural(len(found), "aktualizacja", "aktualizacje", "aktualizacji")
     details = list(found)
     if important:
-        details = [f"Ważne (zaplanuj restart): {', '.join(important)}", "", *found]
-        text += " (w tym kernel)" if any(re.match(r"linux(-lts|-zen|-hardened)?$", n) for n in important) else ""
+        details = [tr("Ważne (zaplanuj restart): {}", ', '.join(important)), "", *found]
+        text += tr(" (w tym kernel)") if any(re.match(r"linux(-lts|-zen|-hardened)?$", n) for n in important) else ""
     return Item(key, title, WARN, text, details, len(found), text)
 
 
@@ -121,7 +113,7 @@ def age_days(line: str) -> int | None:
 
 
 def aur(root: Path) -> Item | None:
-    key, title = "aur", "Aktualizacje AUR"
+    key, title = "aur", tr("Aktualizacje AUR")
     helper = aur_helper()
     if not helper:
         return None
@@ -131,23 +123,23 @@ def aur(root: Path) -> Item | None:
         # Kod 1 znaczy i "brak aktualizacji", i "blad"; rozstrzyga tresc komunikatu.
         if rc not in (0, 1) or re.search(r"error|fail|timeout|no such host|refused", err, re.I):
             return failed(key, title, ANSI.sub("", err))
-        return Item(key, title, OK, "wszystko aktualne")
+        return Item(key, title, OK, tr("wszystko aktualne"))
     delay = aur_delay_days() if helper == "yay" else 0
     waiting = [line for line in found if (age := age_days(line)) is not None and age < delay]
     found = [line for line in found if line not in waiting]
-    held = ["", f"Czekają, bo Twoja reguła yay odkłada wersje młodsze niż {delay} dni:", *waiting] if waiting else []
+    held = ["", tr("Czekają, bo Twoja reguła yay odkłada wersje młodsze niż {} dni:", delay), *waiting] if waiting else []
     if not found:
-        return Item(key, title, OK, f"aktualne ({len(waiting)} czeka na swój termin)", held[1:])
+        return Item(key, title, OK, tr("aktualne ({} czeka na swój termin)", len(waiting)), held[1:])
     urgent = [n for n in (line.split()[0] for line in found) if URGENT.match(n)]
     text = plural(len(found), "aktualizacja", "aktualizacje", "aktualizacji")
-    details = ["Naciśnij a, aby zaktualizować.", "", *found, "",
-               "Pakiety z końcówką -git nie są tu sprawdzane.", *held]
+    details = [tr("Naciśnij a, aby zaktualizować."), "", *found, "",
+               tr("Pakiety z końcówką -git nie są tu sprawdzane."), *held]
     if not urgent:
         return Item(key, title, INFO, text, details, len(found), f"AUR: {len(found)}")
     names = ", ".join(urgent)
-    return Item(key, title, WARN, f"{text}, w tym pilne",
-                [f"Pilne, bo mają kontakt z internetem: {names}", "", *details], len(found),
-                f"AUR: {len(found)} (pilne: {names})")
+    return Item(key, title, WARN, tr("{}, w tym pilne", text),
+                [tr("Pilne, bo mają kontakt z internetem: {}", names), "", *details], len(found),
+                tr("AUR: {} (pilne: {})", len(found), names))
 
 
 def flatpak_table(cmd: list[str]) -> list[list[str]] | None:
@@ -166,7 +158,7 @@ def flatpak_retired() -> dict[str, str]:
     for row in installed + remote:
         m = re.search(r"\beol=(.*?)(?:,eol-rebase=(\S+))?$", row[2]) if len(row) > 2 else None
         if m and tuple(row[:2]) in mine:
-            retired[row[0]] = m[1] + (f" Następca: {m[2]}" if m[2] else "")
+            retired[row[0]] = m[1] + (tr(" Następca: {}", m[2]) if m[2] else "")
     return retired
 
 
@@ -179,21 +171,21 @@ def flatpak(root: Path) -> Item | None:
         return failed(key, title, err)
     found = lines(out)
     retired = flatpak_retired()
-    text = plural(len(found), "aktualizacja", "aktualizacje", "aktualizacji") if found else "wszystko aktualne"
+    text = plural(len(found), "aktualizacja", "aktualizacje", "aktualizacji") if found else tr("wszystko aktualne")
     notice = [f"Flatpak: {len(found)}"] if found else []
     if not retired:
         return Item(key, title, INFO if found else OK, text, found, len(found), *notice)
     gone = plural(len(retired), "wycofana aplikacja", "wycofane aplikacje", "wycofanych aplikacji")
-    details = ["Wycofane, bez poprawek bezpieczeństwa. Poszukaj zamiennika:"]
+    details = [tr("Wycofane, bez poprawek bezpieczeństwa. Poszukaj zamiennika:")]
     for name, why in retired.items():
         details += ["", name, f"  {why}"]
     if found:
-        details += ["", "Aktualizacje:", *found]
+        details += ["", tr("Aktualizacje:"), *found]
     return Item(key, title, WARN, f"{text}, {gone}" if found else gone, details, len(found), *notice)
 
 
 def last_upgrade(root: Path) -> Item:
-    key, title = "last_upgrade", "Ostatnia aktualizacja"
+    key, title = "last_upgrade", tr("Ostatnia aktualizacja")
     last = ""
     try:
         with open(root / "var/log/pacman.log", errors="replace") as fh:
@@ -204,9 +196,9 @@ def last_upgrade(root: Path) -> Item:
         return failed(key, title, str(exc))
     m = re.match(r"\[(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)", last)
     if not m:
-        return Item(key, title, INFO, "brak wpisów w pacman.log")
+        return Item(key, title, INFO, tr("brak wpisów w pacman.log"))
     days = int((time.time() - time.mktime(time.strptime(m[1], "%Y-%m-%d"))) // 86400)
-    ago = "dzisiaj" if days <= 0 else "wczoraj" if days == 1 else f"{days} dni temu"
+    ago = tr("dzisiaj") if days <= 0 else tr("wczoraj") if days == 1 else tr("{} dni temu", days)
     return Item(key, title, WARN if days > 30 else OK, f"{m[1]} {m[2]} ({ago})")
 
 
@@ -221,32 +213,32 @@ def kernel(root: Path) -> Item:
     modules = root / "usr/lib/modules"
     problems, reboot = [], []
     if not (modules / release).is_dir():
-        reboot.append(f"Działa {release}, ale jego moduły zostały już podmienione przez aktualizację.")
+        reboot.append(tr("Działa {}, ale jego moduły zostały już podmienione przez aktualizację.", release))
 
     rc, out, _ = run(["pacman", "-Q", "nvidia-utils"])
     if rc == 0 and len(out.split()) == 2:
         installed = out.split()[1].split(":")[-1].rsplit("-", 1)[0]
         for base in sorted(modules.glob("*/pkgbase")):
             if not nvidia_modules(base.parent):
-                problems.append(f"Kernel {base.parent.name} nie ma modułu nvidia — grafika może nie ruszyć po restarcie.")
+                problems.append(tr("Kernel {} nie ma modułu nvidia — grafika może nie ruszyć po restarcie.", base.parent.name))
         try:
             m = re.search(r"\b\d{3}\.\d+(\.\d+)?\b", (root / "proc/driver/nvidia/version").read_text())
         except OSError:
             m = None
         if m and m[0] != installed:
-            reboot.append(f"Załadowany sterownik NVIDIA {m[0]}, zainstalowany {installed}.")
+            reboot.append(tr("Załadowany sterownik NVIDIA {}, zainstalowany {}.", m[0], installed))
 
     if problems:
-        return Item("kernel", "Kernel i sterowniki", ERROR, "problem ze sterownikiem NVIDIA",
-                    problems + reboot, len(problems), "brak modułu NVIDIA dla kernela")
+        return Item("kernel", tr("Kernel i sterowniki"), ERROR, tr("problem ze sterownikiem NVIDIA"),
+                    problems + reboot, len(problems), tr("brak modułu NVIDIA dla kernela"))
     if reboot:
-        return Item("kernel", "Kernel i sterowniki", WARN, "potrzebny restart", reboot, 1, "potrzebny restart")
-    return Item("kernel", "Kernel i sterowniki", OK, release)
+        return Item("kernel", tr("Kernel i sterowniki"), WARN, tr("potrzebny restart"), reboot, 1, tr("potrzebny restart"))
+    return Item("kernel", tr("Kernel i sterowniki"), OK, release)
 
 
 def dkms(root: Path) -> Item | None:
     """Czy kazdy modul DKMS zbudowal sie dla kazdego zainstalowanego kernela."""
-    key, title = "dkms", "Moduły DKMS"
+    key, title = "dkms", tr("Moduły DKMS")
     if not shutil.which("dkms"):
         return None
     rc, out, err = run(["dkms", "status"])
@@ -272,20 +264,20 @@ def dkms(root: Path) -> Item | None:
     missing = [(name, k) for name, ready in sorted(modules.items()) for k in kernels if k not in ready]
     if stale and not missing:
         text = plural(len(stale), "zbędny wpis", "zbędne wpisy", "zbędnych wpisów")
-        return Item(key, title, INFO, f"gotowe ({text})",
-                    ["Resztki po starych wersjach. Działające moduły są w porządku:",
-                     *(f"{entries[name]}\n  Usuń: sudo dkms remove {entries[name]} --all" for name in stale),
+        return Item(key, title, INFO, tr("gotowe ({})", text),
+                    [tr("Resztki po starych wersjach. Działające moduły są w porządku:"),
+                     *(tr("{}\n  Usuń: sudo dkms remove {} --all", entries[name], entries[name]) for name in stale),
                      "", *lines(out)], len(stale))
     if not missing:
         return Item(key, title, OK, plural(len(modules), "moduł gotowy", "moduły gotowe", "modułów gotowych"), lines(out))
     names = ", ".join(sorted({name for name, _ in missing}))
     return Item(key, title, WARN,
                 plural(len({name for name, _ in missing}), "niezbudowany moduł", "niezbudowane moduły", "niezbudowanych modułów"),
-                [*(f"{name}: brak dla kernela {k}" for name, k in missing), "",
-                 "Te urządzenia lub programy nie zadziałają po starcie tego kernela.",
-                 "Spróbuj: sudo dkms autoinstall -k KERNEL",
-                 "Potrzebny jest też pakiet nagłówków kernela, np. linux-headers."],
-                len(missing), f"moduł niezbudowany: {names}")
+                [*(tr("{}: brak dla kernela {}", name, k) for name, k in missing), "",
+                 tr("Te urządzenia lub programy nie zadziałają po starcie tego kernela."),
+                 tr("Spróbuj: sudo dkms autoinstall -k KERNEL"),
+                 tr("Potrzebny jest też pakiet nagłówków kernela, np. linux-headers.")],
+                len(missing), tr("moduł niezbudowany: {}", names))
 
 
 # typ systemu plikow -> port, na ktorym powinien odpowiadac serwer
@@ -295,7 +287,7 @@ NETWORK_FS = {"cifs": 445, "smb3": 445, "nfs": 2049, "nfs4": 2049, "sshfs": 22, 
 def failed_units(user: bool = False) -> list[str]:
     rc, out, err = run(["systemctl", *(["--user"] if user else []), "--failed", "--no-legend", "--plain"])
     if rc != 0:
-        raise OSError(err.strip() or f"systemctl: kod {rc}")
+        raise OSError(err.strip() or tr("systemctl: kod {}", rc))
     return [line.split()[0] for line in lines(out)]
 
 
@@ -323,7 +315,7 @@ def reachable(host: str, port: int) -> bool:
 
 
 def services(root: Path) -> Item:
-    key, title = "services", "Usługi"
+    key, title = "services", tr("Usługi")
     try:
         system, user = failed_units(), failed_units(user=True)
     except OSError as exc:
@@ -331,24 +323,24 @@ def services(root: Path) -> Item:
     network = failed_network_mounts(system)
     # app-*: okna uruchomione z pulpitu; ich zamkniecie z bledem to nie awaria uslugi.
     apps = [u for u in user if u.startswith("app-")]
-    found = [f"{u} (systemowa)" for u in system if u not in network]
-    found += [f"{u} (użytkownika)" for u in user if u not in apps]
-    app_lines = ["Aplikacje, które zakończyły się błędem:", *apps, "",
-                 "Jeśli działają, wyczyść wpisy: systemctl --user reset-failed"] if apps else []
+    found = [tr("{} (systemowa)", u) for u in system if u not in network]
+    found += [tr("{} (użytkownika)", u) for u in user if u not in apps]
+    app_lines = [tr("Aplikacje, które zakończyły się błędem:"), *apps, "",
+                 tr("Jeśli działają, wyczyść wpisy: systemctl --user reset-failed")] if apps else []
     if found:
         text = plural(len(found), "usługa z awarią", "usługi z awarią", "usług z awarią")
         return Item(key, title, ERROR, text,
-                    [*found, "", "Szczegóły: systemctl status NAZWA (dla usług użytkownika dodaj --user)",
+                    [*found, "", tr("Szczegóły: systemctl status NAZWA (dla usług użytkownika dodaj --user)"),
                      *([""] if apps else []), *app_lines], len(found), text)
     if apps:
         text = plural(len(apps), "aplikacja", "aplikacje", "aplikacji")
-        return Item(key, title, INFO, f"działają ({text} z błędem)", app_lines, len(apps))
-    return Item(key, title, OK, "żadna nie zgłasza awarii")
+        return Item(key, title, INFO, tr("działają ({} z błędem)", text), app_lines, len(apps))
+    return Item(key, title, OK, tr("żadna nie zgłasza awarii"))
 
 
 def network_mounts(root: Path) -> Item | None:
     """Poza domem brak serwera to stan normalny; problem jest dopiero, gdy serwer odpowiada."""
-    key, title = "network", "Dyski sieciowe"
+    key, title = "network", tr("Dyski sieciowe")
     try:
         mounts = failed_network_mounts(failed_units())
     except OSError:
@@ -360,30 +352,30 @@ def network_mounts(root: Path) -> Item | None:
     away = sorted(where for where, host, port in mounts.values() if not alive[host, port])
     details = []
     if ready:
-        details += ["Serwer odpowiada, ale te udziały nie są podłączone:", *ready, "",
-                    "Podłącz: sudo mount -a", ""]
+        details += [tr("Serwer odpowiada, ale te udziały nie są podłączone:"), *ready, "",
+                    tr("Podłącz: sudo mount -a"), ""]
     if away:
         hosts = ", ".join(sorted(host for (host, _), up in alive.items() if not up))
-        details += [f"Serwer poza zasięgiem ({hosts}):", *away, "",
-                    "To normalne poza domem lub gdy serwer jest wyłączony."]
+        details += [tr("Serwer poza zasięgiem ({}):", hosts), *away, "",
+                    tr("To normalne poza domem lub gdy serwer jest wyłączony.")]
     if ready:
         text = plural(len(ready), "udział do podłączenia", "udziały do podłączenia", "udziałów do podłączenia")
         return Item(key, title, WARN, text, details, len(ready), text)
-    return Item(key, title, INFO, "serwer poza zasięgiem", details, len(away))
+    return Item(key, title, INFO, tr("serwer poza zasięgiem"), details, len(away))
 
 
 def pacnew(root: Path) -> Item:
-    key, title = "pacnew", "Pliki .pacnew"
+    key, title = "pacnew", tr("Pliki .pacnew")
     rc, out, err = run(["pacdiff", "--output"])
     if rc == 127:
-        return failed(key, title, "Zainstaluj pacman-contrib: sudo pacman -S pacman-contrib")
+        return failed(key, title, tr("Zainstaluj pacman-contrib: sudo pacman -S pacman-contrib"))
     if rc != 0:
         return failed(key, title, err)
     found = [f for f in lines(out) if f.endswith(".pacnew")]  # pacdiff podaje tez .pacsave i .pacorig
     if not found:
-        return Item(key, title, OK, "nic do scalenia")
+        return Item(key, title, OK, tr("nic do scalenia"))
     text = plural(len(found), "plik do scalenia", "pliki do scalenia", "plików do scalenia")
-    return Item(key, title, WARN, text, [*found, "", "Naciśnij p, aby je przejrzeć. Przed każdą zmianą powstaje kopia."],
+    return Item(key, title, WARN, text, [*found, "", tr("Naciśnij p, aby je przejrzeć. Przed każdą zmianą powstaje kopia.")],
                 len(found), plural(len(found), "plik .pacnew", "pliki .pacnew", "plików .pacnew"))
 
 
@@ -393,14 +385,14 @@ def package_list(key: str, title: str, flag: str, hint: str) -> Item:
     if rc != 0 and (rc != 1 or err.strip()):  # 1 bez komunikatu = pusta lista
         return failed(key, title, err)
     if not found:
-        return Item(key, title, OK, "brak")
+        return Item(key, title, OK, tr("brak"))
     return Item(key, title, INFO, plural(len(found), "pakiet", "pakiety", "pakietów"),
                 [hint, "", *found], len(found))
 
 
 def orphans(root: Path) -> Item:
-    return package_list("orphans", "Osierocone pakiety", "-Qdtq",
-                        "Nic ich już nie wymaga. Naciśnij o, aby wybrać, co usunąć lub zachować.")
+    return package_list("orphans", tr("Osierocone pakiety"), "-Qdtq",
+                        tr("Nic ich już nie wymaga. Naciśnij o, aby wybrać, co usunąć lub zachować."))
 
 
 # Usuniecie tych pakietow moze odebrac start systemu, siec, grafike lub sudo.
@@ -431,13 +423,13 @@ def removal_plan(names: list[str]) -> tuple[list[str], str]:
     Bez -n, bo pacman nie laczy --nosave z --print; lista pakietow jest ta sama.
     """
     rc, out, err = run(["pacman", "-Rs", "--print", "--print-format", "%n", "--", *names])
-    return (lines(out), "") if rc == 0 else ([], err.strip() or f"pacman: kod {rc}")
+    return (lines(out), "") if rc == 0 else ([], err.strip() or tr("pacman: kod {}", rc))
 
 
 def snapshots(root: Path) -> Item:
     """Bez roota nie da sie ich odczytac; prawdziwy wynik zapisuje ekran migawek."""
-    return Item("snapshots", "Migawki", UNKNOWN, "naciśnij s, aby sprawdzić",
-                ["Odczyt migawek Timeshift wymaga hasła sudo."])
+    return Item("snapshots", tr("Migawki"), UNKNOWN, tr("naciśnij s, aby sprawdzić"),
+                [tr("Odczyt migawek Timeshift wymaga hasła sudo.")])
 
 
 def snapshots_item(data: dict) -> Item:
@@ -446,23 +438,23 @@ def snapshots_item(data: dict) -> Item:
     total = plural(len(snaps), "migawka", "migawki", "migawek")
     details = [f"{s['name']}  {s['text']}" for s in snaps]
     if data["stray"]:
-        details += ["", "Kopie /boot bez migawki (program ich nie usuwa):", *data["stray"]]
+        details += ["", tr("Kopie /boot bez migawki (program ich nie usuwa):"), *data["stray"]]
     if data["blocked"]:
-        return Item("snapshots", "Migawki", WARN, f"{total}, usuwanie zablokowane",
-                    [data["blocked"], "", *details], notice="migawki wymagają przeglądu")
+        return Item("snapshots", tr("Migawki"), WARN, tr("{}, usuwanie zablokowane", total),
+                    [data["blocked"], "", *details], notice=tr("migawki wymagają przeglądu"))
     if not old:
-        return Item("snapshots", "Migawki", OK, f"{total}, nic do usunięcia", details)
+        return Item("snapshots", tr("Migawki"), OK, tr("{}, nic do usunięcia", total), details)
     text = plural(len(old), "stara migawka", "stare migawki", "starych migawek")
-    return Item("snapshots", "Migawki", WARN, f"{total}, w tym {text}", details, len(old), text)
+    return Item("snapshots", tr("Migawki"), WARN, tr("{}, w tym {}", total, text), details, len(old), text)
 
 
 def foreign(root: Path) -> Item:
-    item = package_list("foreign", "Spoza repozytoriów", "-Qmq",
-                        "Np. z AUR. Ich aktualizacje pokazuje pozycja „Aktualizacje AUR”.")
+    item = package_list("foreign", tr("Spoza repozytoriów"), "-Qmq",
+                        tr("Np. z AUR. Ich aktualizacje pokazuje pozycja „Aktualizacje AUR”."))
     debug = [name for name in item.details if name.endswith("-debug")]
     if debug:
-        item.details = ["Zbędne pakiety dla programistów:", *debug,
-                        f"Usuń: sudo pacman -Rns {' '.join(debug)}", "", *item.details]
+        item.details = [tr("Zbędne pakiety dla programistów:"), *debug,
+                        tr("Usuń: sudo pacman -Rns {}", ' '.join(debug)), "", *item.details]
     return item
 
 
@@ -478,13 +470,13 @@ def disk(root: Path) -> Item:
             continue
         free = st.f_bavail * st.f_frsize / 1024**2
         total = st.f_blocks * st.f_frsize / 1024**2
-        details.append(f"{mount:<12} {size(free):>10} wolne z {size(total)}")
+        details.append(tr("{:<12} {:>10} wolne z {}", mount, size(free), size(total)))
         if free < MIN_FREE_MIB.get(mount, 1024):
             low.append(mount)
     if low:
-        return Item("disk", "Miejsce na dyskach", ERROR, f"mało miejsca: {', '.join(low)}", details,
-                    len(low), f"mało miejsca na {', '.join(low)}")
-    return Item("disk", "Miejsce na dyskach", OK, f"wystarczy ({plural(len(details), 'dysk', 'dyski', 'dysków')})", details)
+        return Item("disk", tr("Miejsce na dyskach"), ERROR, tr("mało miejsca: {}", ', '.join(low)), details,
+                    len(low), tr("mało miejsca na {}", ', '.join(low)))
+    return Item("disk", tr("Miejsce na dyskach"), OK, tr("wystarczy ({})", plural(len(details), 'dysk', 'dyski', 'dysków')), details)
 
 
 def cache(root: Path) -> Item:
@@ -496,9 +488,9 @@ def cache(root: Path) -> Item:
                     total += e.stat(follow_symlinks=False).st_size
                     count += e.name.endswith((".zst", ".xz"))
     except OSError as exc:
-        return failed("cache", "Cache pacmana", str(exc))
-    return Item("cache", "Cache pacmana", INFO, f"{size(total / 1024**2)}, {plural(count, 'pakiet', 'pakiety', 'pakietów')}",
-                ["Po udanej aktualizacji zostają dwie ostatnie wersje każdego pakietu."])
+        return failed("cache", tr("Cache pacmana"), str(exc))
+    return Item("cache", tr("Cache pacmana"), INFO, f"{size(total / 1024**2)}, {plural(count, 'pakiet', 'pakiety', 'pakietów')}",
+                [tr("Po udanej aktualizacji zostają dwie ostatnie wersje każdego pakietu.")])
 
 
 def size(mib: float) -> str:

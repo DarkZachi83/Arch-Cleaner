@@ -16,10 +16,25 @@ import re
 import subprocess
 import sys
 
+sys.path.append("/usr/local/lib/arch-cleaner")
+try:
+    from arch_cleaner.i18n import LANGUAGES, language, tr, use
+except ImportError:  # skrypt dziala tez sam, wtedy po polsku
+    LANGUAGES = ("pl",)
+
+    def language():
+        return "pl"
+
+    def use(lang):
+        pass
+
+    def tr(text, *args):
+        return text.format(*args) if args else text
+
 BACKUP_DIR = Path('/mnt/dane/Skrypty/arch-maintenance-backups/boot')
 BASELINE = '2026-03-08_20-48-49'
 MIN_KEEP = 2  # tylu najnowszych poprawnych par nie da sie usunac zadnym trybem
-CONFIRM = 'USUN STARE KOPIE'
+CONFIRM = "USUN STARE KOPIE"  # po angielsku tr(CONFIRM)
 ANY_SNAP_RE = re.compile(r'^\s*\d+\s*>?\s*(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})(?:\s+(.*?))?\s*$')
 SNAP_RE = re.compile(r'^\s*\d+\s*>?\s*(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})\s+([OBHDWM]+)\s+(.*?)\s*$')
 COMMENT_RE = re.compile(r'^Przed aktualizacja pacman (\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}); boot: (boot-\1\.tar\.gz)$')
@@ -88,9 +103,9 @@ def all_snapshots(listing: str):
 
 def blocked_reason(listing: str, skipped) -> str:
     if skipped:
-        return 'Wykryto niepelne lub niespojne pary (brak archiwum albo zla suma SHA256).'
+        return tr("Wykryto niepelne lub niespojne pary (brak archiwum albo zla suma SHA256).")
     if BASELINE not in [name for name, _ in all_snapshots(listing)]:
-        return f'Nie znaleziono chronionej migawki bazowej {BASELINE}.'
+        return tr("Nie znaleziono chronionej migawki bazowej {}.", BASELINE)
     return ''
 
 
@@ -123,7 +138,7 @@ def choose(listing: str, folder: Path, keep: int, names):
     allowed = dict(old)
     wrong = sorted(set(names) - set(allowed))
     if wrong:
-        raise ValueError('Te migawki sa chronione, obce albo nie istnieja: ' + ', '.join(wrong))
+        raise ValueError(tr("Te migawki sa chronione, obce albo nie istnieja: {}", ", ".join(wrong)))
     return sorted((snap, allowed[snap]) for snap in set(names))
 
 
@@ -131,89 +146,91 @@ def delete(folder: Path, keep: int, names) -> int:
     try:
         chosen = choose(timeshift_list(), folder, keep, names)
     except ValueError as e:
-        print(f'[STOP] {e} Nic nie usunieto.', file=sys.stderr)
+        print(tr("[STOP] {} Nic nie usunieto.", e), file=sys.stderr)
         return 1
     if not chosen:
-        print('[OK] Nic do usuniecia.')
+        print(tr("[OK] Nic do usuniecia."))
         return 0
     if not sys.stdin.isatty():
-        print('[STOP] Usuwanie wymaga interaktywnego terminala.', file=sys.stderr)
+        print(tr("[STOP] Usuwanie wymaga interaktywnego terminala."), file=sys.stderr)
         return 2
-    print('Do usuniecia (migawka + kopia /boot):')
+    print(tr("Do usuniecia (migawka + kopia /boot):"))
     for snap, name in chosen:
         print(f'  {snap} + {name}')
-    print('UWAGA: tej operacji nie da sie cofnac.')
+    print(tr("UWAGA: tej operacji nie da sie cofnac."))
     try:
-        answer = input(f'Wpisz {CONFIRM}, aby potwierdzic: ').strip()
+        answer = input(tr("Wpisz {}, aby potwierdzic: ", tr(CONFIRM))).strip()
     except (EOFError, KeyboardInterrupt):
         answer = ''
-    if answer != CONFIRM:
-        print('\n[INFO] Anulowano bez zmian.')
+    if answer != tr(CONFIRM):
+        print(tr("\n[INFO] Anulowano bez zmian."))
         return 2
     # Fail closed if anything changed between preview and consent.
     try:
         fresh = choose(timeshift_list(), folder, keep, names)
     except ValueError as e:
-        print(f'[STOP] {e} Nic nie usunieto.', file=sys.stderr)
+        print(tr("[STOP] {} Nic nie usunieto.", e), file=sys.stderr)
         return 1
     if fresh != chosen:
-        print('[STOP] Lista kandydatow zmienila sie; powtorz podglad.', file=sys.stderr)
+        print(tr("[STOP] Lista kandydatow zmienila sie; powtorz podglad."), file=sys.stderr)
         return 1
     for snap, name in chosen:
         archive = folder / name
-        print(f'[USUWAM] Migawka Timeshift {snap}...', flush=True)
+        print(tr("[USUWAM] Migawka Timeshift {}...", snap), flush=True)
         done = subprocess.run(['timeshift', '--delete', '--snapshot', snap, '--yes']).returncode == 0
         # Nie ufaj samemu kodowi wyjscia: archiwum znika dopiero, gdy migawki nie ma na liscie.
         if not done or snap in [n for n, _ in all_snapshots(timeshift_list())]:
-            print(f'[STOP] Nie usunieto migawki {snap}; archiwum pozostawione.', file=sys.stderr)
+            print(tr("[STOP] Nie usunieto migawki {}; archiwum pozostawione.", snap), file=sys.stderr)
             return 1
         try:
             archive.unlink()
             Path(str(archive) + '.sha256').unlink()
         except OSError as e:
-            print(f'[UWAGA] Migawka usunieta, archiwum wymaga recznego przegladu: {e}', file=sys.stderr)
+            print(tr("[UWAGA] Migawka usunieta, archiwum wymaga recznego przegladu: {}", e), file=sys.stderr)
             return 1
-        print(f'[OK] Usunieto pare {snap} + {name}')
-    print('[OK] Retencja zakonczona.')
+        print(tr("[OK] Usunieto pare {} + {}", snap, name))
+    print(tr("[OK] Retencja zakonczona."))
     return 0
 
 
 def report(listing: str, folder: Path, keep: int) -> int:
     kept, old, skipped = classify(listing, folder, keep)
-    print('=== RETENCJA MIGAWEK I KOPII /boot (tylko podglad) ===')
-    print(f'Chroniona migawka bazowa: {BASELINE}')
-    print(f'Zachowuje {keep} najnowszych poprawnych par.')
+    print(tr("=== RETENCJA MIGAWEK I KOPII /boot (tylko podglad) ==="))
+    print(tr("Chroniona migawka bazowa: {}", BASELINE))
+    print(tr("Zachowuje {} najnowszych poprawnych par.", keep))
     for snap, name in kept:
-        print(f'[ZACHOWAJ] {snap} + {name}')
+        print(tr("[ZACHOWAJ] {} + {}", snap, name))
     for snap, name in skipped:
-        print(f'[POMIN]    {snap} + {name} (brak archiwum lub niezgodna suma SHA256)')
+        print(tr("[POMIN]    {} + {} (brak archiwum lub niezgodna suma SHA256)", snap, name))
     for snap, name in old:
-        print(f'[KANDYDAT] {snap} + {name}')
+        print(tr("[KANDYDAT] {} + {}", snap, name))
     reason = blocked_reason(listing, skipped)
     if reason:
-        print(f'[STOP] {reason} Usuwanie jest zablokowane.')
+        print(tr("[STOP] {} Usuwanie jest zablokowane.", reason))
     elif old:
-        print('[INFO] Aby usunac: arch-cleaner, klawisz "s", albo: sudo arch-retention.py --apply')
+        print(tr("[INFO] Aby usunac: arch-cleaner, klawisz \"s\", albo: sudo arch-retention.py --apply"))
     else:
-        print('[OK] Nic do usuniecia.')
+        print(tr("[OK] Nic do usuniecia."))
     return 0
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='Bezpieczna retencja Timeshift + /boot (domyslnie podglad)')
-    parser.add_argument('--keep', type=int, default=5, help=f'Liczba najnowszych par do zachowania (min {MIN_KEEP})')
+    parser = argparse.ArgumentParser(description=tr("Bezpieczna retencja Timeshift + /boot (domyslnie podglad)"))
+    parser.add_argument('--keep', type=int, default=5, help=tr("Liczba najnowszych par do zachowania (min {})", MIN_KEEP))
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--json', action='store_true', help='Podglad jako dane dla arch-cleaner')
-    mode.add_argument('--apply', action='store_true', help='Usun wszystkie starsze pary po potwierdzeniu')
-    mode.add_argument('--delete', nargs='+', metavar='MIGAWKA', help='Usun wskazane pary po potwierdzeniu')
+    mode.add_argument('--json', action='store_true', help=tr("Podglad jako dane dla arch-cleaner"))
+    mode.add_argument('--apply', action='store_true', help=tr("Usun wszystkie starsze pary po potwierdzeniu"))
+    mode.add_argument('--delete', nargs='+', metavar='MIGAWKA', help=tr("Usun wskazane pary po potwierdzeniu"))
+    parser.add_argument('--lang', choices=LANGUAGES, default=language())
     args = parser.parse_args(argv)
+    use(args.lang)
     if not MIN_KEEP <= args.keep <= 100:
-        parser.error(f'--keep musi byc w zakresie {MIN_KEEP}..100')
+        parser.error(tr("--keep musi byc w zakresie {}..100", MIN_KEEP))
     if os.geteuid() != 0:
-        print('Uruchom jako root: sudo arch-retention.py', file=sys.stderr)
+        print(tr("Uruchom jako root: sudo arch-retention.py"), file=sys.stderr)
         return 1
     if not BACKUP_DIR.is_dir() or BACKUP_DIR.is_symlink():
-        print(f'Niepoprawny katalog archiwow: {BACKUP_DIR}', file=sys.stderr)
+        print(tr("Niepoprawny katalog archiwow: {}", BACKUP_DIR), file=sys.stderr)
         return 1
     try:
         if args.apply or args.delete:
@@ -224,7 +241,7 @@ def main(argv=None):
             return 0
         return report(listing, BACKUP_DIR, args.keep)
     except (OSError, subprocess.CalledProcessError) as e:
-        print(f'[STOP] Nie mozna odczytac migawek lub archiwow: {e}', file=sys.stderr)
+        print(tr("[STOP] Nie mozna odczytac migawek lub archiwow: {}", e), file=sys.stderr)
         return 1
 
 

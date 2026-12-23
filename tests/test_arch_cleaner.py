@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import importlib.util
 import os
@@ -11,8 +12,10 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from arch_cleaner import checks, state  # noqa: E402
+from arch_cleaner import checks, i18n, state  # noqa: E402
 from arch_cleaner.checks import ERROR, INFO, OK, UNKNOWN, WARN, Item  # noqa: E402
+
+i18n.use("pl")  # testy sprawdzaja polskie teksty, takze na angielskim systemie
 
 
 def fake(**answers):
@@ -38,7 +41,7 @@ class Temp(unittest.TestCase):
 
 class ChecksTest(Temp):
     def test_plural(self):
-        got = [checks.plural(n, "plik", "pliki", "plików").split()[1] for n in (0, 1, 2, 5, 12, 22, 25)]
+        got = [i18n.plural(n, "plik", "pliki", "plików").split()[1] for n in (0, 1, 2, 5, 12, 22, 25)]
         self.assertEqual(got, ["plików", "plik", "pliki", "plików", "plików", "pliki", "plików"])
 
     def test_updates(self):
@@ -361,6 +364,58 @@ class PacnewTest(Temp):
         self.assertEqual(run.call_count, 2)
 
 
+class LanguageTest(Temp):
+    FILES = [Path(__file__).resolve().parent.parent / p for p in (
+        "arch_cleaner/checks.py", "arch_cleaner/state.py", "arch_cleaner/app.py", "arch_cleaner/__main__.py",
+        "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(i18n.use, "pl")
+
+    def test_every_text_has_english(self):
+        texts, plurals = i18n.english()["text"], i18n.english()["plural"]
+        used = set()
+        for path in self.FILES:
+            for node in ast.walk(ast.parse(path.read_text())):
+                name = getattr(getattr(node, "func", None), "id", "")
+                if name == "tr" and isinstance(node.args[0], ast.Constant):
+                    key = node.args[0].value
+                    self.assertIn(key, texts, path.name)
+                    self.assertEqual(texts[key].count("{"), key.count("{"), key)
+                    self.assertEqual(len(node.args) - 1, key.count("{"), key)
+                    used.add(key)
+                elif name == "plural":
+                    self.assertIn(node.args[1].value, plurals, path.name)
+        self.assertEqual(set(texts) - used - {retention.CONFIRM}, set(), "nieuzywane tlumaczenia")
+
+    def test_choice_is_remembered_and_beats_system(self):
+        with mock.patch.dict(os.environ, LC_ALL="", LC_MESSAGES="", LANG="pl_PL.UTF-8"):
+            self.assertEqual(i18n.detect(), "pl")
+            i18n.choose("en")
+            self.assertEqual(i18n.detect(), "en")
+            self.assertEqual((i18n.plural(1, "pakiet", "", ""), i18n.plural(3, "pakiet", "", "")), ("1 package", "3 packages"))
+
+    def test_results_in_other_language_are_not_mixed(self):
+        state.save([Item("snapshots", "Migawki", OK, "6 migawek")])
+        i18n.use("en")
+        self.assertEqual(state.save([checks.snapshots(self.root)])[0].summary, "press s to check")
+
+    def test_english_keys_map_to_polish(self):
+        i18n.use("en")
+        for keys, wanted in (("dknmsq", "rznspq"), ("mnbq", "mnoq"), ("yn", "tn")):
+            for key, meaning in zip(keys, wanted):
+                with mock.patch("builtins.input", return_value=key):
+                    self.assertEqual(pacnew.ask("?", wanted), meaning)
+
+    def test_english_confirmation_phrase(self):
+        i18n.use("en")
+        with mock.patch.object(retention, "timeshift_list", lambda: ""), mock.patch("builtins.print"), \
+             mock.patch.object(retention, "choose", lambda *a: [("s", "a")]), mock.patch.object(retention.sys, "stdin"), \
+             mock.patch("builtins.input", return_value="USUN STARE KOPIE"):
+            self.assertEqual(retention.delete(self.root, 5, None), 2)
+
+
 class StateTest(Temp):
     def test_offline_keeps_previous_result(self):
         state.save([Item("updates", "A", WARN, "3", notice="3 aktualizacje", checked_at=5.0)])
@@ -408,7 +463,7 @@ class AppTest(unittest.IsolatedAsyncioTestCase, Temp):
                      mock.patch.object(app, "in_terminal") as term:
                     await pilot.press("u")
                     await pilot.pause()
-                    term.assert_called_once_with(["sudo", "/bin/true"])
+                    term.assert_called_once_with(["sudo", "/bin/true", "--lang", "pl"])
 
     async def test_aur_order_and_backup(self):
         state_items = [Item("updates", "A", WARN, "1", count=1), Item("aur", "AUR", WARN, "2", count=2)]
@@ -434,6 +489,17 @@ class AppTest(unittest.IsolatedAsyncioTestCase, Temp):
         for code, go in ((0, True), (2, True), (1, False)):
             with mock.patch.object(ui.subprocess, "run", return_value=mock.Mock(returncode=code)), mock.patch("builtins.print"):
                 self.assertIs(app.aur_backup(), go)
+
+    async def test_language_key_restarts_window(self):
+        self.addCleanup(i18n.use, "pl")
+        with mock.patch.object(checks, "collect", lambda: self.ITEMS):
+            app = ui.ArchCleaner()
+            async with app.run_test(size=(120, 30)) as pilot:
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                await pilot.press("l")
+                await pilot.pause()
+        self.assertEqual((app.return_value, i18n.detect()), (ui.RESTART, "en"))
 
     async def test_orphans_screen(self):
         found = [("gtest", "5 MiB", "testy [x]"), ("intel-ucode", "9 MiB", "mikrokod")]

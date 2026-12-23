@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import sys
 
-from . import __version__, checks, state
+from . import __version__, checks, i18n, state
+from .i18n import tr
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="arch-cleaner", description="Stan i konserwacja Arch Linux.")
+    parser = argparse.ArgumentParser(prog="arch-cleaner", description=tr("Stan i konserwacja Arch Linux."))
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("command", nargs="?", choices=("status", "check"),
-                        help="status: wypisz stan; check: odśwież stan po cichu (dla timera); "
-                             "bez polecenia: okno programu")
+                        help=tr("status: wypisz stan; check: odśwież stan po cichu (dla timera); bez polecenia: okno programu"))
+    parser.add_argument("--lang", choices=i18n.LANGUAGES, help=tr("język programu, zapamiętywany"))
     args = parser.parse_args(argv)
+    if args.lang:
+        i18n.choose(args.lang)
 
     if args.command == "check":
         state.save(checks.collect())
@@ -26,13 +30,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
-        from .app import ArchCleaner
+        from . import app
     except ImportError as exc:
-        print(f"Interfejs niedostępny ({exc}).\n"
-              "Zainstaluj: sudo pacman -S python-textual\n"
-              "Bez niego działają: arch-cleaner status, sudo arch-cleaner-update", file=sys.stderr)
+        print(tr("Interfejs niedostępny ({}).\nZainstaluj: sudo pacman -S python-textual\nBez niego działają: arch-cleaner status, sudo arch-cleaner-update", exc), file=sys.stderr)
         return 1
-    ArchCleaner().run()
+    while app.ArchCleaner().run() == app.RESTART:
+        importlib.reload(app)  # opisy klawiszy powstaja razem z klasami, wiec trzeba je zbudowac od nowa
     return 0
 
 

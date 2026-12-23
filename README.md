@@ -8,8 +8,8 @@
 > ⭐ **Like it? Leave a star** – it means a lot to the author and helps further work.
 > ⭐ **Podoba się? Zostaw gwiazdkę** – to dla autora dużo znaczy i pomaga w dalszych pracach.
 
-<p align="center"><img src="docs/img/app.png" width="820" alt="Arch Cleaner – system status in the terminal"></p>
-<p align="center"><sub>Status on the left, details on the right, one key per action (sample data). / Po lewej stan, po prawej szczegóły, jeden klawisz na działanie (dane przykładowe).</sub></p>
+<p align="center"><img src="docs/img/app-en.png" width="820" alt="Arch Cleaner – system status in the terminal"></p>
+<p align="center"><sub>Status on the left, details on the right, one key per action (sample data). / Po lewej stan, po prawej szczegóły, jeden klawisz na działanie (dane przykładowe; <a href="docs/img/app.png">zrzut po polsku</a>).</sub></p>
 
 <p align="center"><img src="docs/img/snapshots.png" width="820" alt="Arch Cleaner – choosing old Timeshift snapshots to delete"></p>
 <p align="center"><sub>Old snapshots are deleted together with their <code>/boot</code> backup; protected ones are greyed out (sample data). / Stare migawki znikają razem ze swoją kopią <code>/boot</code>; chronione są wyszarzone (dane przykładowe).</sub></p>
@@ -33,7 +33,7 @@ Arch Cleaner shows **what needs attention** in one window and helps you deal wit
 - **A reminder in zsh:** one line in the first console of the day, only when something needs attention.
 
 The program **never changes anything on its own**. Every change needs your consent.
-The interface is in Polish.
+It speaks **English and Polish**: press `l` to switch.
 
 ### Quick start
 
@@ -63,6 +63,7 @@ Update: `git pull && ./install.sh`. Remove: `./uninstall.sh` (backups and snapsh
 | `o` | orphaned packages |
 | `p` | `.pacnew` files |
 | `r` | check again |
+| `l` | switch language: English / Polish |
 | `q` | quit |
 
 In lists: space selects, `d` deletes, `k` keeps a package for good, Esc goes back.
@@ -71,6 +72,7 @@ In lists: space selects, `d` deletes, `k` keeps a package for good, Esc goes bac
 
 ```
 arch-cleaner status              # status as plain text
+arch-cleaner --lang en           # start in English and remember it
 sudo arch-cleaner-update         # the update alone; works even when Python is broken
 sudo arch-retention.py           # preview of old snapshots, deletes nothing
 sudo arch-pacnew.py              # .pacnew files, one by one
@@ -104,6 +106,7 @@ python -m unittest discover -s tests     # window tests run when python-textual 
 - `arch_cleaner/checks.py` – checks, read-only, no root
 - `arch_cleaner/state.py` – last result and the console reminder (`~/.cache/arch-cleaner`)
 - `arch_cleaner/app.py` – the window (Textual)
+- `arch_cleaner/en.json` – English texts; Polish ones are in the code and serve as keys
 - `scripts/` – the only parts run with `sudo`
 
 ### How it was made
@@ -138,6 +141,7 @@ Arch Cleaner pokazuje w jednym oknie, **co wymaga uwagi**, i pomaga załatwić t
 - **Przypomnienie w zsh:** jedna linijka w pierwszej konsoli dnia, tylko gdy coś wymaga uwagi.
 
 Program **niczego nie zmienia sam**. Każda zmiana wymaga Twojej zgody.
+Działa **po polsku i po angielsku**: język zmienisz klawiszem `l`.
 
 ### Szybki start
 
@@ -167,6 +171,7 @@ Nowa wersja: `git pull && ./install.sh`. Usunięcie: `./uninstall.sh` (kopie i m
 | `o` | osierocone pakiety |
 | `p` | pliki `.pacnew` |
 | `r` | sprawdź ponownie |
+| `l` | zmień język: polski / angielski |
 | `q` | wyjdź |
 
 Na listach: spacja zaznacza, `d` usuwa, `k` zachowuje pakiet na stałe, Esc wraca.
@@ -175,6 +180,7 @@ Na listach: spacja zaznacza, `d` usuwa, `k` zachowuje pakiet na stałe, Esc wrac
 
 ```
 arch-cleaner status              # stan jako zwykły tekst
+arch-cleaner --lang pl           # uruchom po polsku i zapamiętaj
 sudo arch-cleaner-update         # sama aktualizacja; działa nawet przy zepsutym Pythonie
 sudo arch-retention.py           # podgląd starych migawek, niczego nie usuwa
 sudo arch-pacnew.py              # pliki .pacnew, jeden po drugim
@@ -208,6 +214,7 @@ python -m unittest discover -s tests     # testy okna działają, gdy jest pytho
 - `arch_cleaner/checks.py` – kontrole, tylko odczyt, bez roota
 - `arch_cleaner/state.py` – ostatni wynik i przypomnienie w konsoli (`~/.cache/arch-cleaner`)
 - `arch_cleaner/app.py` – okno (Textual)
+- `arch_cleaner/en.json` – teksty angielskie; polskie są w kodzie i służą za klucze
 - `scripts/` – jedyne części uruchamiane przez `sudo`
 
 ### Jak powstał

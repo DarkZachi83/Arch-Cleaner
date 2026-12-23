@@ -10,6 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from .checks import UNKNOWN, Item
+from .i18n import language, tr
 
 
 def cache_dir() -> Path:
@@ -39,7 +40,7 @@ def load() -> list[Item]:
 
 def merge(new: list[Item], old: list[Item]) -> list[Item]:
     """Bez sieci zachowaj poprzedni wynik (z jego data) zamiast go kasowac."""
-    known = {i.key: i for i in old if i.level != UNKNOWN}
+    known = {i.key: i for i in old if i.level != UNKNOWN and i.lang == language()}
     return [known.get(i.key, i) if i.level == UNKNOWN else i for i in new]
 
 
@@ -47,7 +48,7 @@ def notice(items: list[Item]) -> str:
     parts = [i.notice for i in items if i.notice]
     if not parts:
         return ""
-    return f"{' • '.join(parts)} → wpisz: arch-cleaner  [{time.strftime('%d.%m %H:%M')}]"
+    return tr("{} → wpisz: arch-cleaner  [{}]", ' • '.join(parts), time.strftime('%d.%m %H:%M'))
 
 
 def put(item: Item) -> list[Item]:

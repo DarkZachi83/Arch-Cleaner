@@ -17,7 +17,10 @@ from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, SelectionList, Static
 from textual.widgets.selection_list import Selection
 
-from . import __version__, checks, state
+from . import __version__, checks, i18n, state
+from .i18n import tr
+
+RESTART = "restart"  # wynik run(): otworz okno od nowa w innym jezyku
 
 ENGINE = "/usr/local/sbin/arch-cleaner-update"
 RETENTION = "/usr/local/sbin/arch-retention.py"
@@ -52,9 +55,9 @@ class PickScreen(Screen):
     SelectionList > .selection-list--button-highlighted { color: $panel; background: $panel; }
     """
     BINDINGS = [
-        ("d", "choose('remove')", "Usuń zaznaczone"),
-        ("k", "choose('keep')", "Zachowaj na stałe"),
-        ("escape", "back", "Wróć"),
+        ("d", "choose('remove')", tr("Usuń zaznaczone")),
+        ("k", "choose('keep')", tr("Zachowaj na stałe")),
+        ("escape", "back", tr("Wróć")),
     ]
 
     def __init__(self, title: str, intro: str, options: list[Selection], can_keep: bool) -> None:
@@ -63,7 +66,7 @@ class PickScreen(Screen):
 
     def compose(self) -> ComposeResult:
         yield Header()
-        yield Static(Text.assemble((self.heading + "\n", "bold"), self.intro, "\nSpacja zaznacza, strzałki przewijają."), id="intro")
+        yield Static(Text.assemble((self.heading + "\n", "bold"), self.intro, tr("\nSpacja zaznacza, strzałki przewijają.")), id="intro")
         yield SelectionList(*self.options)
         yield Footer()
 
@@ -78,19 +81,19 @@ class PickScreen(Screen):
         if chosen:
             self.dismiss((what, chosen))
         else:
-            self.notify("Najpierw zaznacz coś spacją.", severity="warning")
+            self.notify(tr("Najpierw zaznacz coś spacją."), severity="warning")
 
     def action_back(self) -> None:
         self.dismiss(None)
 
 
 ROLES = {
-    "candidate": "stara, do usunięcia",
-    "kept": "jedna z najnowszych",
-    "newest": "chroniona: najnowsza",
-    "baseline": "chroniona: bazowa",
-    "incomplete": "zablokowana: brak lub uszkodzona kopia /boot",
-    "other": "obca: nie z tego programu",
+    "candidate": tr("stara, do usunięcia"),
+    "kept": tr("jedna z najnowszych"),
+    "newest": tr("chroniona: najnowsza"),
+    "baseline": tr("chroniona: bazowa"),
+    "incomplete": tr("zablokowana: brak lub uszkodzona kopia /boot"),
+    "other": tr("obca: nie z tego programu"),
 }
 
 
@@ -114,14 +117,15 @@ class ArchCleaner(App):
     #status { height: 1; padding: 0 1; color: $text-muted; }
     """
     BINDINGS = [
-        ("u", "upgrade", "Aktualizuj"),
+        ("u", "upgrade", tr("Aktualizuj")),
         ("a", "aur", "AUR"),
         ("f", "flatpak", "Flatpak"),
-        ("s", "snapshots", "Migawki"),
-        ("o", "orphans", "Osierocone"),
+        ("s", "snapshots", tr("Migawki")),
+        ("o", "orphans", tr("Osierocone")),
         ("p", "pacnew", ".pacnew"),
-        ("r", "refresh", "Odśwież"),
-        ("q", "quit", "Wyjdź"),
+        ("r", "refresh", tr("Odśwież")),
+        ("l", "language", tr("English")),
+        ("q", "quit", tr("Wyjdź")),
     ]
 
     def __init__(self) -> None:
@@ -140,14 +144,14 @@ class ArchCleaner(App):
 
     def check_action(self, action: str, parameters: tuple) -> bool:
         """Na listach wyboru dzialaja tylko ich wlasne skroty (i wyjscie)."""
-        return action not in ("upgrade", "aur", "flatpak", "snapshots", "orphans", "pacnew", "refresh") or len(self.screen_stack) < 2
+        return action not in ("upgrade", "aur", "flatpak", "snapshots", "orphans", "pacnew", "refresh", "language") or len(self.screen_stack) < 2
 
     def on_mount(self) -> None:
         table = self.query_one(DataTable)
         table.add_column("", key="mark")
-        table.add_column("Co", key="title")
-        table.add_column("Stan", key="summary")
-        self.show_items(state.load())
+        table.add_column(tr("Co"), key="title")
+        table.add_column(tr("Stan"), key="summary")
+        self.show_items([i for i in state.load() if i.lang == i18n.language()])
         table.focus()
         self.action_refresh()
 
@@ -174,8 +178,8 @@ class ArchCleaner(App):
         text = Text()
         text.append(item.title + "\n", "bold")
         text.append(item.summary + "\n\n", MARKS.get(item.level, MARKS[checks.UNKNOWN])[1])
-        text.append("\n".join(item.details) or "Nic więcej do pokazania.")
-        text.append(f"\n\nSprawdzono: {time.strftime('%d.%m.%Y %H:%M', time.localtime(item.checked_at))}", "dim")
+        text.append("\n".join(item.details) or tr("Nic więcej do pokazania."))
+        text.append(tr("\n\nSprawdzono: {}", time.strftime('%d.%m.%Y %H:%M', time.localtime(item.checked_at))), "dim")
         self.query_one("#details", Static).update(text)
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
@@ -194,16 +198,16 @@ class ArchCleaner(App):
         if self.busy:
             return
         self.busy = True
-        self.set_status("Sprawdzam stan systemu...")
+        self.set_status(tr("Sprawdzam stan systemu..."))
         self.run_worker(self.check, thread=True, exit_on_error=False)
 
     def check(self) -> None:
-        message = "Gotowe. Strzałkami wybierz pozycję, szczegóły są po prawej."
+        message = tr("Gotowe. Strzałkami wybierz pozycję, szczegóły są po prawej.")
         items = None
         try:
             items = state.save(checks.collect())
         except Exception as exc:  # noqa: BLE001
-            message = f"Nie udało się sprawdzić stanu: {exc}"
+            message = tr("Nie udało się sprawdzić stanu: {}", exc)
         self.call_from_thread(self.check_done, items, message)
 
     def check_done(self, items: list[checks.Item] | None, message: str) -> None:
@@ -214,7 +218,7 @@ class ArchCleaner(App):
 
     def is_busy(self) -> bool:
         if self.busy:
-            self.notify("Poczekaj na koniec sprawdzania.", severity="warning")
+            self.notify(tr("Poczekaj na koniec sprawdzania."), severity="warning")
         return self.busy
 
     def in_terminal(self, cmd: list[str], after: Callable[[], object] | None = None,
@@ -227,49 +231,55 @@ class ArchCleaner(App):
             try:
                 if before is None or before():
                     code = subprocess.run(cmd).returncode
-                    print(f"\nZakończono (kod {code}).")
+                    print(tr("\nZakończono (kod {}).", code))
             except OSError as exc:
-                print(f"\nNie udało się uruchomić {cmd[0]}: {exc}")
+                print(tr("\nNie udało się uruchomić {}: {}", cmd[0], exc))
             except KeyboardInterrupt:
-                print("\nPrzerwano.")
+                print(tr("\nPrzerwano."))
             if after:
                 after()
             try:
-                input("Naciśnij Enter, aby wrócić do Arch Cleaner... ")
+                input(tr("Naciśnij Enter, aby wrócić do Arch Cleaner... "))
             except (EOFError, KeyboardInterrupt):
                 pass
         if runtime_stamp() != stamp:
-            self.exit(message="Zaktualizowano Pythona lub Textual. Uruchom arch-cleaner ponownie.")
+            self.exit(message=tr("Zaktualizowano Pythona lub Textual. Uruchom arch-cleaner ponownie."))
             return
         self.action_refresh()
 
     def action_upgrade(self) -> None:
         if not os.path.exists(ENGINE):
-            self.notify(f"Brak {ENGINE}. Uruchom install.sh.", severity="error")
+            self.notify(tr("Brak {}. Uruchom install.sh.", ENGINE), severity="error")
             return
         if self.needs_charger():
             return
-        self.in_terminal(["sudo", ENGINE])
+        self.in_terminal(["sudo", ENGINE, "--lang", i18n.language()])
+
+    def action_language(self) -> None:
+        if self.is_busy():
+            return
+        i18n.choose("pl" if i18n.language() == "en" else "en")
+        self.exit(RESTART)
 
     def needs_charger(self) -> bool:
         battery = checks.on_battery()
         if battery:
-            self.notify("Laptop działa na baterii. Podłącz zasilacz i spróbuj ponownie.",
-                        title="Aktualizacja wstrzymana", severity="warning", timeout=8)
+            self.notify(tr("Laptop działa na baterii. Podłącz zasilacz i spróbuj ponownie."),
+                        title=tr("Aktualizacja wstrzymana"), severity="warning", timeout=8)
         return battery
 
     def action_aur(self) -> None:
         helper = checks.aur_helper()
         if not helper or not os.path.exists(ENGINE):
-            self.notify("Potrzebny jest yay albo paru oraz silnik z install.sh.", severity="error")
+            self.notify(tr("Potrzebny jest yay albo paru oraz silnik z install.sh."), severity="error")
             return
         # Pakiety AUR buduja sie pod biezace biblioteki, wiec najpierw system.
         if any(i.key == "updates" and i.count for i in self.items):
-            self.notify("Najpierw zaktualizuj system (u), potem AUR.", severity="warning")
+            self.notify(tr("Najpierw zaktualizuj system (u), potem AUR."), severity="warning")
             return
         # Bez tego powstawalaby kopia i migawka, choc nie ma czego aktualizowac.
         if any(i.key == "aur" and i.level != checks.UNKNOWN and not i.count for i in self.items):
-            self.notify("W AUR nie ma teraz nic do zaktualizowania.")
+            self.notify(tr("W AUR nie ma teraz nic do zaktualizowania."))
             return
         if self.needs_charger():
             return
@@ -277,31 +287,31 @@ class ArchCleaner(App):
 
     def aur_backup(self) -> bool:
         """Kopia jest do wyboru, ale gdy sie nie uda, aktualizacja nie rusza."""
-        code = subprocess.run(["sudo", ENGINE, "--backup-only"]).returncode
+        code = subprocess.run(["sudo", ENGINE, "--lang", i18n.language(), "--backup-only"]).returncode
         if code not in (0, 2):  # 2 = swiadoma rezygnacja z kopii
-            print("\nKopia się nie udała, więc aktualizacja AUR się nie rozpoczęła.")
+            print(tr("\nKopia się nie udała, więc aktualizacja AUR się nie rozpoczęła."))
             return False
-        print("\nTeraz AUR. Pakiety tworzą użytkownicy: przejrzyj zmiany, gdy program je pokaże.\n")
+        print(tr("\nTeraz AUR. Pakiety tworzą użytkownicy: przejrzyj zmiany, gdy program je pokaże.\n"))
         return True
 
     def action_flatpak(self) -> None:
         if any(i.key == "flatpak" for i in self.items):
             self.in_terminal(["flatpak", "update"])
         else:
-            self.notify("Flatpak nie jest zainstalowany.")
+            self.notify(tr("Flatpak nie jest zainstalowany."))
 
     def action_pacnew(self) -> None:
         if os.path.exists(PACNEW):
-            self.in_terminal(["sudo", PACNEW])
+            self.in_terminal(["sudo", PACNEW, "--lang", i18n.language()])
         else:
-            self.notify(f"Brak {PACNEW}. Uruchom install.sh.", severity="error")
+            self.notify(tr("Brak {}. Uruchom install.sh.", PACNEW), severity="error")
 
     # ----------------------------------------------------------------- migawki
     def read_snapshots(self) -> dict | None:
         """Pyta skrypt retencji o liste. Wolaj tylko przy oddanym terminalu (haslo sudo)."""
-        print("Odczytuję migawki i sprawdzam sumy kontrolne kopii /boot...")
+        print(tr("Odczytuję migawki i sprawdzam sumy kontrolne kopii /boot..."))
         try:
-            p = subprocess.run(["sudo", RETENTION, "--json"], stdout=subprocess.PIPE, text=True)
+            p = subprocess.run(["sudo", RETENTION, "--lang", i18n.language(), "--json"], stdout=subprocess.PIPE, text=True)
             data = json.loads(p.stdout) if p.returncode == 0 else None
         except (OSError, ValueError, KeyboardInterrupt):
             data = None
@@ -313,25 +323,25 @@ class ArchCleaner(App):
         if self.is_busy():
             return
         if not os.path.exists(RETENTION):
-            self.notify(f"Brak {RETENTION}. Uruchom install.sh.", severity="error")
+            self.notify(tr("Brak {}. Uruchom install.sh.", RETENTION), severity="error")
             return
         with self.suspend():
             data = self.read_snapshots()
             if data is None:
                 try:
-                    input("Nie udało się odczytać migawek. Naciśnij Enter... ")
+                    input(tr("Nie udało się odczytać migawek. Naciśnij Enter... "))
                 except (EOFError, KeyboardInterrupt):
                     pass
         if data is None:
             return
         self.show_items(self.items)
-        intro = (f"Usuwana jest migawka razem ze swoją kopią /boot. Zaznaczyłem starsze niż {data['keep']} najnowszych."
-                 if not data["blocked"] else f"Usuwanie zablokowane: {data['blocked']}")
-        self.push_screen(PickScreen("Migawki Timeshift", intro, snapshot_options(data), False), self.snapshots_chosen)
+        intro = (tr("Usuwana jest migawka razem ze swoją kopią /boot. Zaznaczyłem starsze niż {} najnowszych.", data['keep'])
+                 if not data["blocked"] else tr("Usuwanie zablokowane: {}", data['blocked']))
+        self.push_screen(PickScreen(tr("Migawki Timeshift"), intro, snapshot_options(data), False), self.snapshots_chosen)
 
     def snapshots_chosen(self, result: tuple[str, list[str]] | None) -> None:
         if result:
-            self.in_terminal(["sudo", RETENTION, "--delete", *result[1]], after=self.read_snapshots)
+            self.in_terminal(["sudo", RETENTION, "--lang", i18n.language(), "--delete", *result[1]], after=self.read_snapshots)
 
     # ------------------------------------------------------ osierocone pakiety
     def action_orphans(self) -> None:
@@ -339,12 +349,13 @@ class ArchCleaner(App):
             return
         found = checks.orphan_packages()
         if not found:
-            self.notify("Brak osieroconych pakietów.")
+            self.notify(tr("Brak osieroconych pakietów."))
             return
-        options = [Selection(Content(f"{name:<28} {size:>11}  {'WAŻNY! ' if checks.CRITICAL.match(name) else ''}{about}"), name)
+        warning = tr("WAŻNY! ")
+        options = [Selection(Content(f"{name:<28} {size:>11}  {warning if checks.CRITICAL.match(name) else ''}{about}"), name)
                    for name, size, about in found]
-        intro = "Nic ich nie wymaga, ale możesz ich używać. „Zachowaj na stałe” usuwa pakiet z tej listy, nie z systemu."
-        self.push_screen(PickScreen("Osierocone pakiety", intro, options, True), self.orphans_chosen)
+        intro = tr("Nic ich nie wymaga, ale możesz ich używać. „Zachowaj na stałe” usuwa pakiet z tej listy, nie z systemu.")
+        self.push_screen(PickScreen(tr("Osierocone pakiety"), intro, options, True), self.orphans_chosen)
 
     def orphans_chosen(self, result: tuple[str, list[str]] | None) -> None:
         if not result:
@@ -356,8 +367,8 @@ class ArchCleaner(App):
         plan, error = checks.removal_plan(names)
         critical = [n for n in plan if checks.CRITICAL.match(n)]
         if error or critical:
-            self.notify(error or f"Usunięcie objęłoby ważne pakiety: {', '.join(critical)}. Zachowaj je na stałe.",
-                        title="Nic nie usunięto", severity="error", timeout=12, markup=False)
+            self.notify(error or tr("Usunięcie objęłoby ważne pakiety: {}. Zachowaj je na stałe.", ', '.join(critical)),
+                        title=tr("Nic nie usunięto"), severity="error", timeout=12, markup=False)
             return
         # pacman sam pokaze pelna liste i zapyta o zgode.
         self.in_terminal(["sudo", "pacman", "-Rns", "--", *names])
