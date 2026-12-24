@@ -8,39 +8,23 @@ import subprocess
 import sys
 import time
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPalette
+from PySide6.QtCore import QEvent, QObject, QRunnable, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
-    QPushButton, QSizePolicy, QSplitter, QStackedWidget, QStyle, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
+    QApplication, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
+    QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QTextBrowser, QToolButton,
+    QVBoxLayout, QWidget,
 )
 
 from . import __version__, checks, i18n, simple, state
 from .i18n import tr
+from .icons import IconManager, IconView
+from .theme import HeaderPanel, state_color
 
 APP_ID = "arch-cleaner-gui"
-COLORS = {  # (jasny motyw, ciemny motyw); kontrast co najmniej 4,5:1
-    checks.OK: ("#1b7a3a", "#6cd08a"), checks.INFO: ("#1f5fae", "#83b8f2"), checks.UNKNOWN: ("#5f6368", "#b0b4b8"),
-    checks.WARN: ("#8a5300", "#f2b84b"), checks.ERROR: ("#b3261e", "#ff8a80"),
-}
 MARKS = {checks.OK: "✓", checks.INFO: "•", checks.WARN: "!", checks.ERROR: "✗", checks.UNKNOWN: "?"}
-FALLBACK = {
-    "dialog-error": QStyle.SP_MessageBoxCritical, "drive-harddisk": QStyle.SP_DriveHDIcon, "emblem-ok": QStyle.SP_DialogApplyButton,
-    "system-software-update": QStyle.SP_ArrowDown, "user-trash": QStyle.SP_TrashIcon, "document-revert": QStyle.SP_BrowserReload,
-    "computer": QStyle.SP_ComputerIcon, "system-reboot": QStyle.SP_BrowserReload, "view-refresh": QStyle.SP_BrowserReload,
-    "network-offline": QStyle.SP_MessageBoxWarning,
-}
-
-
-def color(level: str) -> str:
-    dark = QApplication.palette().color(QPalette.Window).lightness() < 128
-    return COLORS.get(level, COLORS[checks.UNKNOWN])[dark]
-
-
-def icon(name: str) -> QIcon:
-    """Ikona z motywu pulpitu, a gdy jej nie ma, z Qt."""
-    found = QIcon.fromTheme(name)
-    return found if not found.isNull() else QApplication.style().standardIcon(FALLBACK.get(name, QStyle.SP_FileIcon))
+SECTION_ICON, STATE_ICON, HEAD_ICON, MASCOT = 48, 16, 64, 260  # px, przed skalowaniem ekranu
+CREDITS = "https://github.com/DarkZachi83/Arch-Cleaner"
 
 
 def terminal_command() -> list[str] | None:
@@ -73,14 +57,12 @@ class CheckTask(QRunnable):
 class CardRow(QFrame):
     clicked = Signal(object)
 
-    def __init__(self, card: simple.Card) -> None:
+    def __init__(self, card: simple.Card, icons: IconManager) -> None:
         super().__init__()
         row = QHBoxLayout(self)
-        row.setContentsMargins(4, 12, 4, 12)
-        row.setSpacing(14)
-        picture = QLabel()
-        picture.setPixmap(icon(card.icon).pixmap(28, 28))
-        row.addWidget(picture)
+        row.setContentsMargins(8, 8, 4, 8)
+        row.setSpacing(16)
+        row.addWidget(IconView(icons.icon(card.icon), SECTION_ICON))
         texts = QVBoxLayout()
         texts.setSpacing(2)
         title = QLabel(card.title)
@@ -90,10 +72,15 @@ class CardRow(QFrame):
         text = QLabel(card.text)
         text.setWordWrap(True)
         text.setTextFormat(Qt.PlainText)
+        line = QHBoxLayout()
+        line.setSpacing(6)
         if card.level in (checks.WARN, checks.ERROR):
-            text.setStyleSheet(f"color: {color(card.level)}")
+            # Stan ma wlasny symbol, zeby nie zalezal od samego koloru.
+            line.addWidget(IconView(icons.icon("state_error" if card.level == checks.ERROR else "state_attention"), STATE_ICON))
+            text.setStyleSheet(f"color: {state_color(card.level)}")
+        line.addWidget(text, 1)
         texts.addWidget(title)
-        texts.addWidget(text)
+        texts.addLayout(line)
         row.addLayout(texts, 1)
         button = QPushButton(tr("Pokaż"))
         button.setAccessibleName(f"{tr('Pokaż')}: {card.title}")
@@ -101,15 +88,57 @@ class CardRow(QFrame):
         row.addWidget(button)
 
 
+class About(QDialog):
+    def __init__(self, parent: QWidget, icons: IconManager) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(tr("O programie"))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 16)
+        layout.setSpacing(10)
+        picture = icons.mascot(MASCOT, self.devicePixelRatioF())
+        if not picture.isNull():
+            mascot = QLabel()
+            mascot.setPixmap(picture)
+            mascot.setAlignment(Qt.AlignCenter)
+            mascot.setAccessibleName(tr("Archibald, mag z mopem"))
+            layout.addWidget(mascot)
+        title = QLabel(f"Arch Cleaner {__version__}")
+        font = title.font()
+        font.setPointSizeF(font.pointSizeF() * 1.4)
+        font.setBold(True)
+        title.setFont(font)
+        title.setAlignment(Qt.AlignCenter)
+        layout.addWidget(title)
+        for words in (
+            tr("Opieka nad Arch Linuksem. To okno na razie tylko pokazuje stan komputera i niczego nie zmienia."),
+            tr("Maskotka: Archibald, mag, który sprząta mopem zamiast czarować kosturem."),
+            "© 2026 Rafał Zacharski, MIT\n" + tr("Grafiki powstały w narzędziach OpenAI według projektu autora."),
+        ):
+            text = QLabel(words)
+            text.setWordWrap(True)
+            text.setAlignment(Qt.AlignCenter)
+            layout.addWidget(text)
+        link = QLabel(f'<a href="{CREDITS}" style="color: {state_color(checks.INFO)}">{CREDITS.removeprefix("https://")}</a>')
+        link.setOpenExternalLinks(True)
+        link.setAlignment(Qt.AlignCenter)
+        layout.addWidget(link)
+        buttons = QDialogButtonBox()
+        buttons.addButton(tr("Zamknij"), QDialogButtonBox.RejectRole)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.setMinimumWidth(440)
+
+
 class Window(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
+        self.icons = IconManager()
         self.items: list[checks.Item] = []
         self.busy = False
         self.keys: tuple[str, ...] | None = None  # None = wszystkie pozycje (tryb zaawansowany)
         self.setWindowTitle("Arch Cleaner")
-        self.setWindowIcon(QIcon.fromTheme("arch-cleaner", icon("system-software-update")))
-        self.resize(720, 480)
+        self.setWindowIcon(self.icons.icon("app"))
+        self.resize(720, 540)
         self.setMinimumSize(520, 420)
         self.build()
         self.items = [i for i in state.load() if i.lang == i18n.language()]
@@ -124,12 +153,14 @@ class Window(QMainWindow):
         self.home = QWidget()
         self.pages.addWidget(self.home)
         layout = QVBoxLayout(self.home)
-        layout.setContentsMargins(28, 24, 28, 16)
-        layout.setSpacing(12)
+        layout.setContentsMargins(20, 16, 20, 14)
+        layout.setSpacing(10)
 
-        top = QHBoxLayout()
+        self.header = HeaderPanel()
+        top = QHBoxLayout(self.header)
+        top.setContentsMargins(18, 16, 18, 18)
         top.setSpacing(18)
-        self.big_icon = QLabel()
+        self.big_icon = IconView(self.icons.icon("state_unknown"), HEAD_ICON)
         self.big_title = QLabel()
         self.big_title.setWordWrap(True)
         font = self.big_title.font()
@@ -148,13 +179,22 @@ class Window(QMainWindow):
         top.addWidget(self.big_icon)
         top.addLayout(words, 1)
         top.addWidget(self.main_button)
-        layout.addLayout(top)
-        layout.addSpacing(8)
+        layout.addWidget(self.header)
 
+        # Przewijanie ratuje uklad w niskim oknie i przy duzej czcionce.
+        sections = QWidget()
+        column = QVBoxLayout(sections)
+        column.setContentsMargins(0, 0, 0, 0)
         self.rows = QVBoxLayout()
         self.rows.setSpacing(0)
-        layout.addLayout(self.rows)
-        layout.addStretch(1)
+        column.addLayout(self.rows)
+        column.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(sections)
+        layout.addWidget(scroll, 1)
 
         bottom = QHBoxLayout()
         self.status = QLabel()
@@ -193,7 +233,7 @@ class Window(QMainWindow):
         layout = QVBoxLayout(self.details)
         layout.setContentsMargins(20, 16, 20, 16)
         top = QHBoxLayout()
-        back = QPushButton(icon("go-previous") if QIcon.hasThemeIcon("go-previous") else QIcon(), tr("Wróć"))
+        back = QPushButton(self.icons.icon("back"), tr("Wróć"))
         back.setShortcut(QKeySequence(Qt.Key_Escape))
         back.clicked.connect(lambda: self.pages.setCurrentWidget(self.home))
         self.details_title = QLabel()
@@ -219,9 +259,9 @@ class Window(QMainWindow):
     # ------------------------------------------------------------- wyswietlanie
     def show_items(self) -> None:
         head = simple.headline(self.items)
-        self.big_icon.setPixmap(icon(head.icon).pixmap(56, 56))
+        self.big_icon.set_icon(self.icons.icon(head.icon))
         self.big_title.setText(head.title)
-        self.big_title.setStyleSheet(f"color: {color(head.level)}" if head.level != checks.UNKNOWN else "")
+        self.big_title.setStyleSheet(f"color: {state_color(head.level)}" if head.level != checks.UNKNOWN else "")
         self.big_text.setText(head.text)
         self.head = head
         self.main_button.setText(tr("Zobacz szczegóły") if head.keys else tr("Sprawdź ponownie"))
@@ -236,7 +276,7 @@ class Window(QMainWindow):
                 line.setFrameShape(QFrame.HLine)
                 line.setFrameShadow(QFrame.Sunken)
                 self.rows.addWidget(line)
-            row = CardRow(card)
+            row = CardRow(card, self.icons)
             row.clicked.connect(lambda c: self.open_details(c.keys, c.title))
             self.rows.addWidget(row)
         if self.pages.currentWidget() is self.details:
@@ -261,7 +301,7 @@ class Window(QMainWindow):
         self.list.clear()
         for item in self.shown():
             entry = QListWidgetItem(f"{MARKS.get(item.level, '?')}  {item.title}")
-            entry.setForeground(QColor(color(item.level)))
+            entry.setForeground(QColor(state_color(item.level)))
             self.list.addItem(entry)
         self.list.blockSignals(False)
         self.list.setVisible(self.list.count() > 1)
@@ -329,9 +369,13 @@ class Window(QMainWindow):
             QMessageBox.warning(self, "Arch Cleaner", tr("\nNie udało się uruchomić {}: {}", cmd[0], exc).strip())
 
     def about(self) -> None:
-        QMessageBox.about(self, "Arch Cleaner", f"Arch Cleaner {__version__}\n\n" + tr(
-            "Opieka nad Arch Linuksem. To okno na razie tylko pokazuje stan komputera i niczego nie zmienia.")
-            + "\n\n© 2026 Rafał Zacharski, MIT\nhttps://github.com/DarkZachi83/Arch-Cleaner")
+        About(self, self.icons).exec()
+
+    def changeEvent(self, event) -> None:  # noqa: N802 — nazwa z Qt
+        """Zmiana motywu jasny/ciemny w trakcie pracy: przelicz kolory stanow."""
+        super().changeEvent(event)
+        if event.type() == QEvent.PaletteChange and hasattr(self, "head"):
+            QTimer.singleShot(0, self.show_items)
 
     def closeEvent(self, event) -> None:  # noqa: N802 — nazwa z Qt
         # Kontrole tylko czytaja, wiec nie trzeba na nie czekac.

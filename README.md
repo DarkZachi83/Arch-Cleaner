@@ -126,6 +126,7 @@ python -m unittest discover -s tests     # window tests run when python-textual 
 - `arch_cleaner/state.py` – last result and the console reminder (`~/.cache/arch-cleaner`)
 - `arch_cleaner/app.py` – the terminal version (Textual)
 - `arch_cleaner/gui.py`, `simple.py` – the window (PySide6) and its plain-language texts
+- `arch_cleaner/icons.py`, `theme.py` – the only places that know the icons and colours
 - `arch_cleaner/en.json` – English texts; Polish ones are in the code and serve as keys
 - `scripts/` – the only parts run with `sudo`
 
@@ -135,6 +136,14 @@ Arch Cleaner was designed by Rafał (idea, decisions, testing on real hardware) 
 **Claude (Anthropic)** as an AI pair-engineer (code, tests, documentation) – the same team as
 [AI Bóbr](https://github.com/DarkZachi83/Bobr) and
 [NIUCHACZ](https://github.com/DarkZachi83/NIUCHACZ-POST-Code-Sniffer-).
+
+### Artwork
+
+The tower icon, the four section icons and the mascot, Archibald the wizard with a mop, live in `arch_cleaner/assets`;
+the originals are in `artwork`.
+
+The Arch-Cleaner visual assets were created using OpenAI's image generation tools under the creative direction of
+Rafał Zacharski. They are distributed under the MIT License to the extent applicable rights exist.
 
 ### Like it?
 
@@ -259,6 +268,7 @@ python -m unittest discover -s tests     # testy okna działają, gdy jest pytho
 - `arch_cleaner/state.py` – ostatni wynik i przypomnienie w konsoli (`~/.cache/arch-cleaner`)
 - `arch_cleaner/app.py` – wersja terminalowa (Textual)
 - `arch_cleaner/gui.py`, `simple.py` – okno (PySide6) i jego teksty zwykłym językiem
+- `arch_cleaner/icons.py`, `theme.py` – jedyne miejsca, które znają ikony i kolory
 - `arch_cleaner/en.json` – teksty angielskie; polskie są w kodzie i służą za klucze
 - `scripts/` – jedyne części uruchamiane przez `sudo`
 
@@ -268,6 +278,14 @@ Arch Cleaner zaprojektował Rafał (pomysł, decyzje, testy na prawdziwym sprzę
 **Claude (Anthropic)** jako partnerem-inżynierem AI (kod, testy, dokumentacja) – ten sam zespół co
 [AI Bóbr](https://github.com/DarkZachi83/Bobr) i
 [NIUCHACZ](https://github.com/DarkZachi83/NIUCHACZ-POST-Code-Sniffer-).
+
+### Grafiki
+
+Wieża na głównej ikonie, cztery ikony działów i maskotka, mag Archibald z mopem, są w `arch_cleaner/assets`,
+a oryginały w `artwork`.
+
+Grafiki Arch-Cleaner powstały w narzędziach OpenAI do tworzenia obrazów pod kierunkiem artystycznym Rafała
+Zacharskiego. Są udostępnione na licencji MIT w zakresie, w jakim przysługują do nich prawa.
 
 ### Podoba się?
 

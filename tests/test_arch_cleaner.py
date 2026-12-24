@@ -688,7 +688,9 @@ class AppTest(unittest.IsolatedAsyncioTestCase, Temp):
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
-    from arch_cleaner import gui
+    from arch_cleaner import gui, icons, theme
+    from PySide6.QtCore import QSize
+    from PySide6.QtGui import QColor, QImage
 except ImportError:
     gui = None
 
@@ -732,6 +734,51 @@ class GuiTest(Temp):
         self.window.switch_language()
         self.settle()
         self.assertEqual((self.window.big_title.text(), i18n.detect()), ("Updates available: 2", "en"))
+
+    def test_every_picture_is_there(self):
+        for name in ("app", *icons.SECTIONS):
+            for size in icons.SIZES:
+                image = QImage(str(icons.ASSETS / f"icons/{size}/{name}.png"))
+                self.assertEqual((image.width(), image.height(), image.hasAlphaChannel()), (size, size, True), (name, size))
+        self.assertEqual(self.window.icons.mascot(260, 2.0).deviceIndependentSize().toSize(), QSize(260, 260))
+
+    def test_missing_pictures_fall_back(self):
+        empty = icons.IconManager(self.root)
+        for name in (*icons.FALLBACK, "nieznana"):
+            self.assertFalse(empty.icon(name).isNull(), name)
+        self.assertTrue(empty.mascot(100).isNull())
+        gui.About(self.window, empty).deleteLater()
+
+    def test_future_state_icons_are_picked_up(self):
+        for size in icons.SIZES:
+            self.put(f"icons/{size}/x")
+            QImage(str(icons.ASSETS / f"icons/{size}/app.png")).save(str(self.root / f"icons/{size}/state_attention.png"))
+        manager = icons.IconManager(self.root)
+        self.assertIn("state_restart", manager.cache | {"state_restart": manager.icon("state_restart")})
+        self.assertIn("state_restart", manager.cache)
+
+    def test_hidpi_uses_bigger_file(self):
+        for ratio in (1.0, 1.25, 2.0):
+            self.assertEqual(self.window.icons.icon("updates").pixmap(QSize(48, 48), ratio).width(), round(48 * ratio))
+
+    def test_contrast(self):
+        def light(color):
+            parts = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in color.getRgbF()[:3]]
+            return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+        for dark, window in enumerate(("#eff0f1", "#202326")):  # Breeze jasny i ciemny
+            for back in (QColor(window), theme.header_color(QColor(window))):
+                for level, colors in theme.STATES.items():
+                    a, b = sorted((light(QColor(colors[dark])), light(back)), reverse=True)
+                    self.assertGreaterEqual((a + 0.05) / (b + 0.05), 4.5, (window, level))
+
+    def test_small_and_large_window(self):
+        for size in ((520, 420), (1600, 1000)):
+            self.window.resize(*size)
+            self.window.show()
+            self.app.processEvents()
+            button = self.window.main_button
+            self.assertLessEqual(button.mapTo(self.window, button.rect().bottomRight()).x(), self.window.width())
+        self.window.hide()
 
     def test_failed_check_is_reported(self):
         with mock.patch.object(checks, "collect", side_effect=RuntimeError("cos")):

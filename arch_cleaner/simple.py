@@ -13,7 +13,7 @@ HEALTH = ("kernel", "dkms", "services", "network", "pacnew", "disk")
 
 @dataclass
 class Card:
-    icon: str            # nazwa ikony z motywu systemu
+    icon: str            # nazwa dla IconManager
     title: str
     text: str
     level: str
@@ -30,26 +30,26 @@ def headline(items: list[Item]) -> Card:
     none = Item("", "", OK, "")
     updates, aur, kernel, disk = (it.get(k, none) for k in ("updates", "aur", "kernel", "disk"))
     if not items:
-        return Card("view-refresh", tr("Sprawdzam komputer..."), tr("To potrwa chwilę. Niczego nie zmieniam."), UNKNOWN)
+        return Card("state_unknown", tr("Sprawdzam komputer..."), tr("To potrwa chwilę. Niczego nie zmieniam."), UNKNOWN)
     if kernel.level == ERROR:
-        return Card("dialog-error", tr("Nie uruchamiaj ponownie komputera"),
+        return Card("state_error", tr("Nie uruchamiaj ponownie komputera"),
                     tr("Sterownik grafiki nie pasuje do systemu i ekran mógłby nie działać. Zobacz szczegóły."), ERROR, ("kernel",))
     if disk.level == ERROR:
-        return Card("drive-harddisk", tr("Kończy się miejsce na dysku"),
+        return Card("state_error", tr("Kończy się miejsce na dysku"),
                     tr("Zwolnij miejsce, zanim zainstalujesz aktualizacje."), ERROR, ("disk", "orphans", "cache"))
     if kernel.level == WARN:
-        return Card("system-reboot", tr("Uruchom ponownie komputer"),
+        return Card("state_restart", tr("Uruchom ponownie komputer"),
                     tr("Aktualizacja jest zainstalowana, ale zacznie w pełni działać po restarcie."), WARN, ("kernel",))
     if updates.count:
-        return Card("system-software-update", tr("Są aktualizacje: {}", updates.count),
+        return Card("state_updates", tr("Są aktualizacje: {}", updates.count),
                     tr("Warto je zainstalować: poprawiają błędy i bezpieczeństwo."), WARN, ("updates",))
     if aur.level == WARN:
-        return Card("system-software-update", tr("Ważny program czeka na aktualizację"),
+        return Card("state_updates", tr("Ważny program czeka na aktualizację"),
                     tr("Chodzi o przeglądarkę, pocztę albo komunikator."), WARN, ("aur",))
     if updates.level == UNKNOWN:
-        return Card("network-offline", tr("Nie udało się sprawdzić aktualizacji"),
+        return Card("state_unknown", tr("Nie udało się sprawdzić aktualizacji"),
                     tr("Sprawdź połączenie z internetem i spróbuj ponownie."), UNKNOWN, ("updates",))
-    return Card("emblem-ok", tr("Wszystko w porządku"), tr("Komputer jest aktualny. Nie musisz nic robić."), OK)
+    return Card("state_ok", tr("Wszystko w porządku"), tr("Komputer jest aktualny. Nie musisz nic robić."), OK)
 
 
 def cards(items: list[Item]) -> list[Card]:
@@ -66,7 +66,7 @@ def _programs(it: dict[str, Item]) -> Card:
     elif it.get("flatpak") and it["flatpak"].level == WARN:
         text = tr("Jedna z aplikacji nie dostaje już poprawek")
     level = max((it[k].level for k in ("updates", "aur", "flatpak") if k in it), key=RANK.get, default=UNKNOWN)
-    return Card("system-software-update", tr("Aktualizacje"), text, level, ("updates", "aur", "flatpak", "last_upgrade"))
+    return Card("updates", tr("Aktualizacje"), text, level, ("updates", "aur", "flatpak", "last_upgrade"))
 
 
 def _space(it: dict[str, Item]) -> Card:
@@ -76,7 +76,7 @@ def _space(it: dict[str, Item]) -> Card:
     if "cache" in it and it["cache"].level != UNKNOWN:
         parts.append(tr("Stare pliki instalacyjne: {}", it["cache"].summary.split(",")[0]))
     level = ERROR if it.get("disk") and it["disk"].level == ERROR else INFO if parts else OK
-    return Card("user-trash", tr("Zwolnij miejsce"), " • ".join(parts) or tr("Nie ma czego sprzątać"), level,
+    return Card("free_space", tr("Zwolnij miejsce"), " • ".join(parts) or tr("Nie ma czego sprzątać"), level,
                 ("disk", "orphans", "cache", "foreign"))
 
 
@@ -90,15 +90,15 @@ def _restore(it: dict[str, Item]) -> Card:
     else:
         # "6 migawek, nic do usuniecia" -> "6 migawek"
         text, level = tr("Zapisane: {}", item.summary.split(",")[0]), INFO if item.level == WARN and item.count else item.level
-    return Card("document-revert", title, text, level, ("snapshots",))
+    return Card("restore_points", title, text, level, ("snapshots",))
 
 
 def _health(it: dict[str, Item]) -> Card:
     found = [it[k] for k in HEALTH if k in it]
     bad = [i for i in found if i.level in (WARN, ERROR)]
     if not bad:
-        return Card("computer", tr("Zdrowie komputera"), tr("Sterowniki, dyski i usługi działają"), OK, HEALTH)
-    return Card("computer", tr("Zdrowie komputera"), tr("Do sprawdzenia: {}", ", ".join(plain_name(i.key) for i in bad)),
+        return Card("system_health", tr("Zdrowie komputera"), tr("Sterowniki, dyski i usługi działają"), OK, HEALTH)
+    return Card("system_health", tr("Zdrowie komputera"), tr("Do sprawdzenia: {}", ", ".join(plain_name(i.key) for i in bad)),
                 max((i.level for i in bad), key=RANK.get), HEALTH)
 
 

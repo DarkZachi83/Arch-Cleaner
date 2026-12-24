@@ -112,12 +112,20 @@ sudo install -d -m 755 "$LIB"
 sudo rm -rf -- /usr/local/lib/arch-cleaner/arch_cleaner   # tylko poprzednia wersja programu
 sudo install -d -m 755 "$LIB/arch_cleaner"
 sudo install -m 644 arch_cleaner/*.py arch_cleaner/en.json "$LIB/arch_cleaner/"
+while IFS= read -r file; do
+  sudo install -Dm 644 "$file" "$LIB/$file"
+done < <(find arch_cleaner/assets -type f -name '*.png')
 sudo install -Dm 755 bin/arch-cleaner /usr/local/bin/arch-cleaner
 sudo install -Dm 755 scripts/system-update.sh /usr/local/sbin/arch-cleaner-update
 sudo install -Dm 755 scripts/arch-retention.py /usr/local/sbin/arch-retention.py
 sudo install -Dm 755 scripts/arch-pacnew.py /usr/local/sbin/arch-pacnew.py
 sudo install -Dm 644 -t /usr/local/lib/systemd/user systemd/arch-cleaner-check.{service,timer}
-sudo install -Dm 644 desktop/arch-cleaner.svg /usr/local/share/icons/hicolor/scalable/apps/arch-cleaner.svg
+ICONS=/usr/local/share/icons/hicolor
+sudo rm -f -- "$ICONS/scalable/apps/arch-cleaner.svg"   # szkic z wersji 0.7.0
+for size in 16 24 32 48 64 96 128 256 512; do
+  sudo install -Dm 644 "arch_cleaner/assets/icons/$size/app.png" "$ICONS/${size}x$size/apps/arch-cleaner.png"
+done
+sudo touch "$ICONS"   # pulpit zauwazy nowe ikony mimo wlasnej pamieci podrecznej
 sudo install -d -m 755 "$SHARE"
 sudo install -m 644 shell/notice.{bash,zsh,fish} "$SHARE/"
 
