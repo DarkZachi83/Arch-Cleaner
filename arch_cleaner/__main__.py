@@ -13,13 +13,20 @@ from .i18n import tr
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="arch-cleaner", description=tr("Stan i konserwacja Arch Linux."))
     parser.add_argument("--version", action="version", version=__version__)
-    parser.add_argument("command", nargs="?", choices=("status", "check"),
-                        help=tr("status: wypisz stan; check: odśwież stan po cichu (dla timera); bez polecenia: okno programu"))
+    parser.add_argument("command", nargs="?", choices=("gui", "status", "check"),
+                        help=tr("gui: okno graficzne; status: wypisz stan; check: odśwież stan po cichu (dla timera); bez polecenia: wersja terminalowa"))
     parser.add_argument("--lang", choices=i18n.LANGUAGES, help=tr("język programu, zapamiętywany"))
     args = parser.parse_args(argv)
     if args.lang:
         i18n.choose(args.lang)
 
+    if args.command == "gui":
+        try:
+            from . import gui
+        except ImportError as exc:
+            print(tr("Okno graficzne niedostępne ({}).\nZainstaluj: sudo pacman -S pyside6", exc), file=sys.stderr)
+            return 1
+        return gui.run()
     if args.command == "check":
         state.save(checks.collect())
         return 0

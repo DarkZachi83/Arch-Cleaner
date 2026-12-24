@@ -117,6 +117,7 @@ sudo install -Dm 755 scripts/system-update.sh /usr/local/sbin/arch-cleaner-updat
 sudo install -Dm 755 scripts/arch-retention.py /usr/local/sbin/arch-retention.py
 sudo install -Dm 755 scripts/arch-pacnew.py /usr/local/sbin/arch-pacnew.py
 sudo install -Dm 644 -t /usr/local/lib/systemd/user systemd/arch-cleaner-check.{service,timer}
+sudo install -Dm 644 desktop/arch-cleaner.svg /usr/local/share/icons/hicolor/scalable/apps/arch-cleaner.svg
 sudo install -d -m 755 "$SHARE"
 sudo install -m 644 shell/notice.{bash,zsh,fish} "$SHARE/"
 
@@ -126,6 +127,10 @@ missing=()
 for pkg in python-textual pacman-contrib; do
   pacman -Q "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
 done
+if ! pacman -Q pyside6 >/dev/null 2>&1 \
+    && ask "$(t 'Dodać wersję okienkową? Potrzebuje pakietu pyside6' 'Add the graphical window? It needs the pyside6 package')"; then
+  missing+=(pyside6)
+fi
 if (( ${#missing[@]} )); then
   echo "$(t 'Brakujące pakiety:' 'Missing packages:') ${missing[*]}"
   last="$({ grep -F 'starting full system upgrade' /var/log/pacman.log 2>/dev/null || true; } | tail -n 1 | cut -c2-11)"
@@ -147,6 +152,11 @@ if (( ${#missing[@]} )); then
     echo "$(t 'Pomijam pakiety. Gdy system będzie aktualny, uruchom:' 'Skipping packages. Once the system is up to date, run:') sudo pacman -S --needed ${missing[*]}"
   fi
 fi
+
+# Ikona w menu tylko wtedy, gdy okno da sie otworzyc.
+DESKTOP=/usr/local/share/applications/arch-cleaner-gui.desktop
+if pacman -Q pyside6 >/dev/null 2>&1; then sudo install -Dm 644 desktop/arch-cleaner-gui.desktop "$DESKTOP"
+elif [[ -e "$DESKTOP" ]]; then sudo rm -f -- "$DESKTOP"; fi
 
 systemctl --user daemon-reload
 systemctl --user enable --now arch-cleaner-check.timer
@@ -171,6 +181,9 @@ elif ask "$(t 'Pokazywać powiadomienie w pierwszej konsoli dnia? Dopiszę je do
   t 'Dopisano.' 'Added.'; echo
 fi
 
+if pacman -Q pyside6 >/dev/null 2>&1; then
+  t 'Okno znajdziesz w menu programów jako „Arch Cleaner” (albo: arch-cleaner gui).' 'The window is in the app menu as “Arch Cleaner” (or: arch-cleaner gui).'; echo
+fi
 if pacman -Q python-textual >/dev/null 2>&1; then
   t 'Gotowe. Uruchom: arch-cleaner' 'Done. Run: arch-cleaner'
 else

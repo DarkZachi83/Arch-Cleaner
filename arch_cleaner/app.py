@@ -178,6 +178,8 @@ class ArchCleaner(App):
         text = Text()
         text.append(item.title + "\n", "bold")
         text.append(item.summary + "\n\n", MARKS.get(item.level, MARKS[checks.UNKNOWN])[1])
+        if item.hint:
+            text.append(item.hint + "\n\n", "bold")
         text.append("\n".join(item.details) or tr("Nic więcej do pokazania."))
         text.append(tr("\n\nSprawdzono: {}", time.strftime('%d.%m.%Y %H:%M', time.localtime(item.checked_at))), "dim")
         self.query_one("#details", Static).update(text)

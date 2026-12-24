@@ -11,6 +11,7 @@ read -r -p "$(t 'Usunąć Arch Cleaner? Kopie /boot i migawki zostaną. [t/N] ' 
 systemctl --user disable --now arch-cleaner-check.timer || true
 sudo rm -rf -- /usr/local/lib/arch-cleaner /usr/local/share/arch-cleaner
 sudo rm -f -- /usr/local/bin/arch-cleaner /usr/local/sbin/arch-cleaner-update /usr/local/sbin/arch-retention.py /usr/local/sbin/arch-pacnew.py \
+  /usr/local/share/applications/arch-cleaner-gui.desktop /usr/local/share/icons/hicolor/scalable/apps/arch-cleaner.svg \
   /usr/local/lib/systemd/user/arch-cleaner-check.{service,timer}
 systemctl --user daemon-reload
 rm -rf -- "${XDG_CACHE_HOME:-$HOME/.cache}/arch-cleaner" "${XDG_CONFIG_HOME:-$HOME/.config}/arch-cleaner"

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Arch Cleaner
+GenericName=System care
+GenericName[pl]=Opieka nad systemem
+Comment=See whether your computer is up to date and healthy
+Comment[pl]=Sprawdź, czy komputer jest aktualny i zdrowy
+Exec=/usr/local/bin/arch-cleaner gui
+Icon=arch-cleaner
+Terminal=false
+Categories=System;
+Keywords=update;clean;pacman;aktualizacja;czyszczenie;
+StartupNotify=true

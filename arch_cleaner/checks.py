@@ -35,6 +35,7 @@ class Item:
     notice: str = ""  # fragment powiadomienia w konsoli; pusty = nie zawracaj glowy
     checked_at: float = field(default_factory=time.time)
     lang: str = field(default_factory=language)
+    hint: str = ""  # ktory klawisz nacisnac; okno graficzne tego nie pokazuje
 
 
 def run(cmd: list[str], timeout: int = 60) -> tuple[int, str, str]:
@@ -132,14 +133,16 @@ def aur(root: Path) -> Item | None:
         return Item(key, title, OK, tr("aktualne ({} czeka na swój termin)", len(waiting)), held[1:])
     urgent = [n for n in (line.split()[0] for line in found) if URGENT.match(n)]
     text = plural(len(found), "aktualizacja", "aktualizacje", "aktualizacji")
-    details = [tr("Naciśnij a, aby zaktualizować."), "", *found, "",
+    details = [*found, "",
                tr("Pakiety z końcówką -git nie są tu sprawdzane."), *held]
     if not urgent:
-        return Item(key, title, INFO, text, details, len(found), f"AUR: {len(found)}")
+        return Item(key, title, INFO, text, details, len(found), f"AUR: {len(found)}",
+                    hint=tr("Naciśnij a, aby zaktualizować."))
     names = ", ".join(urgent)
     return Item(key, title, WARN, tr("{}, w tym pilne", text),
                 [tr("Pilne, bo mają kontakt z internetem: {}", names), "", *details], len(found),
-                tr("AUR: {} (pilne: {})", len(found), names))
+                tr("AUR: {} (pilne: {})", len(found), names),
+                hint=tr("Naciśnij a, aby zaktualizować."))
 
 
 def flatpak_table(cmd: list[str]) -> list[list[str]] | None:
@@ -375,11 +378,12 @@ def pacnew(root: Path) -> Item:
     if not found:
         return Item(key, title, OK, tr("nic do scalenia"))
     text = plural(len(found), "plik do scalenia", "pliki do scalenia", "plików do scalenia")
-    return Item(key, title, WARN, text, [*found, "", tr("Naciśnij p, aby je przejrzeć. Przed każdą zmianą powstaje kopia.")],
-                len(found), plural(len(found), "plik .pacnew", "pliki .pacnew", "plików .pacnew"))
+    return Item(key, title, WARN, text, found,
+                len(found), plural(len(found), "plik .pacnew", "pliki .pacnew", "plików .pacnew"),
+                hint=tr("Naciśnij p, aby je przejrzeć. Przed każdą zmianą powstaje kopia."))
 
 
-def package_list(key: str, title: str, flag: str, hint: str) -> Item:
+def package_list(key: str, title: str, flag: str, about: str, hint: str = "") -> Item:
     rc, out, err = run(["pacman", flag])
     found = lines(out)
     if rc != 0 and (rc != 1 or err.strip()):  # 1 bez komunikatu = pusta lista
@@ -387,12 +391,12 @@ def package_list(key: str, title: str, flag: str, hint: str) -> Item:
     if not found:
         return Item(key, title, OK, tr("brak"))
     return Item(key, title, INFO, plural(len(found), "pakiet", "pakiety", "pakietów"),
-                [hint, "", *found], len(found))
+                [about, "", *found], len(found), hint=hint)
 
 
 def orphans(root: Path) -> Item:
     return package_list("orphans", tr("Osierocone pakiety"), "-Qdtq",
-                        tr("Nic ich już nie wymaga. Naciśnij o, aby wybrać, co usunąć lub zachować."))
+                        tr("Nic ich już nie wymaga."), tr("Naciśnij o, aby wybrać, co usunąć lub zachować."))
 
 
 # Usuniecie tych pakietow moze odebrac start systemu, siec, grafike lub sudo.
@@ -438,8 +442,8 @@ def snapshots(root: Path) -> Item:
                     [tr("Bez migawek nie cofniesz nieudanej aktualizacji jednym poleceniem."), "",
                      tr("Gdy system jest aktualny, zainstaluj Timeshift: sudo pacman -S timeshift"),
                      tr("Uruchom go raz i wybierz tryb: Btrfs (system w podwoluminie @) albo rsync."),
-                     tr("Działa też Snapper z konfiguracją „root”."), "",
-                     tr("Klawisz s pokazuje same kopie /boot.")])
+                     tr("Działa też Snapper z konfiguracją „root”.")],
+                    hint=tr("Klawisz s pokazuje same kopie /boot."))
     return Item(key, title, UNKNOWN, tr("naciśnij s, aby sprawdzić"), [tr("Odczyt migawek wymaga hasła sudo.")])
 
 

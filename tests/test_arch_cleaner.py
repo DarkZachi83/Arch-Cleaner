@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from arch_cleaner import checks, config, i18n, state  # noqa: E402
+from arch_cleaner import checks, config, i18n, simple, state  # noqa: E402
 from arch_cleaner.checks import ERROR, INFO, OK, UNKNOWN, WARN, Item  # noqa: E402
 
 i18n.use("pl")  # testy sprawdzaja polskie teksty, takze na angielskim systemie
@@ -352,6 +352,42 @@ class ArchivesOnlyTest(RetentionTest):
         self.assertEqual(retention.ArchivesOnly(self.root / "brak").read(), [])
 
 
+class SimpleTest(unittest.TestCase):
+    """Najpilniejsza rzecz ma byc na gorze."""
+
+    def head(self, *items):
+        return simple.headline(list(items)).title
+
+    def test_order(self):
+        updates = Item("updates", "", WARN, "", count=14)
+        reboot, broken = Item("kernel", "", WARN, ""), Item("kernel", "", ERROR, "")
+        full, chrome = Item("disk", "", ERROR, ""), Item("aur", "", WARN, "", count=1)
+        self.assertEqual(self.head(updates, broken, full), "Nie uruchamiaj ponownie komputera")
+        self.assertEqual(self.head(updates, reboot, full), "Kończy się miejsce na dysku")
+        self.assertEqual(self.head(updates, reboot), "Uruchom ponownie komputer")
+        self.assertEqual(self.head(updates, chrome), "Są aktualizacje: 14")
+        self.assertEqual(self.head(Item("updates", "", OK, ""), chrome), "Ważny program czeka na aktualizację")
+        self.assertEqual(self.head(Item("updates", "", UNKNOWN, "")), "Nie udało się sprawdzić aktualizacji")
+        self.assertEqual(self.head(Item("updates", "", OK, "")), "Wszystko w porządku")
+        self.assertEqual(self.head(), "Sprawdzam komputer...")
+
+    def test_cards(self):
+        items = [Item("updates", "", WARN, "", count=3), Item("aur", "", INFO, "", count=2), Item("orphans", "", INFO, "", count=4),
+                 Item("cache", "", INFO, "19.2 GiB, 2822 pakiety"), Item("snapshots", "", INFO, "brak narzędzia do migawek"),
+                 Item("dkms", "Moduły DKMS", WARN, "x"), Item("services", "Usługi", OK, "x")]
+        updates, space, restore, health = simple.cards(items)
+        self.assertEqual(updates.text, "Czeka 5 aktualizacji")
+        self.assertEqual(space.text, "Niepotrzebne programy: 4 • Stare pliki instalacyjne: 19.2 GiB")
+        self.assertEqual((restore.level, health.level, health.text), (WARN, WARN, "Do sprawdzenia: dodatkowe sterowniki"))
+
+    def test_every_check_is_explained(self):
+        keys = {"updates", "aur", "flatpak", "last_upgrade", "kernel", "dkms", "services", "network", "pacnew",
+                "orphans", "snapshots", "foreign", "disk", "cache"}
+        self.assertEqual(len(keys), len(checks.CHECKS))
+        for key in keys:
+            self.assertTrue(simple.explain(key), key)
+
+
 class ConfigTest(Temp):
     def test_defaults_and_values(self):
         self.assertEqual(config.load(), config.Config())
@@ -481,6 +517,7 @@ class PacnewTest(Temp):
 class LanguageTest(Temp):
     FILES = [Path(__file__).resolve().parent.parent / p for p in (
         "arch_cleaner/checks.py", "arch_cleaner/state.py", "arch_cleaner/app.py", "arch_cleaner/__main__.py",
+        "arch_cleaner/simple.py", "arch_cleaner/gui.py",
         "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
 
     def setUp(self):
@@ -647,6 +684,60 @@ class AppTest(unittest.IsolatedAsyncioTestCase, Temp):
                     await pilot.press("down", "space", "k")
                     await pilot.pause()
                     term.assert_called_once_with(["sudo", "pacman", "-D", "--asexplicit", "--", "intel-ucode"])
+
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+try:
+    from arch_cleaner import gui
+except ImportError:
+    gui = None
+
+
+@unittest.skipUnless(gui, "brak pyside6")
+class GuiTest(Temp):
+    ITEMS = [Item("updates", "Aktualizacje", WARN, "2", ["<b>linux</b> 1 -> 2"], 2), Item("snapshots", "Migawki", UNKNOWN, "naciśnij s"),
+             Item("disk", "Miejsce", OK, "ok")]
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(i18n.use, "pl")
+        self.app = gui.QApplication.instance() or gui.QApplication([])
+        p = mock.patch.object(checks, "collect", lambda: self.ITEMS)
+        p.start()
+        self.addCleanup(p.stop)
+        self.window = gui.Window()
+        self.addCleanup(self.window.deleteLater)
+        self.settle()
+
+    def settle(self):
+        end = time.time() + 10
+        self.app.processEvents()
+        while self.window.busy and time.time() < end:
+            self.app.processEvents()
+            time.sleep(0.01)
+        self.assertFalse(self.window.busy)
+
+    def test_details_and_back(self):
+        w = self.window
+        self.assertEqual(w.big_title.text(), "Są aktualizacje: 2")
+        w.main_button.click()
+        self.assertIs(w.pages.currentWidget(), w.details)
+        self.assertIn("<b>linux</b>", w.view.toPlainText())  # tekst, nie HTML
+        w.open_details(None, "x")
+        self.assertEqual(w.list.count(), 3)
+        w.list.setCurrentRow(1)
+        self.assertNotIn("naciśnij", w.view.toPlainText())
+
+    def test_language(self):
+        self.window.switch_language()
+        self.settle()
+        self.assertEqual((self.window.big_title.text(), i18n.detect()), ("Updates available: 2", "en"))
+
+    def test_failed_check_is_reported(self):
+        with mock.patch.object(checks, "collect", side_effect=RuntimeError("cos")):
+            self.window.refresh()
+            self.settle()
+        self.assertIn("cos", self.window.status.text())
 
 
 if __name__ == "__main__":

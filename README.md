@@ -35,6 +35,14 @@ Arch Cleaner shows **what needs attention** in one window and helps you deal wit
 The program **never changes anything on its own**. Every change needs your consent.
 It speaks **English and Polish**: press `l` to switch.
 
+### A window for everyone
+
+<p align="center"><img src="docs/img/gui-en.png" width="620" alt="Arch Cleaner window: updates available, free up space, restore points, computer health"></p>
+
+A simple window in plain language: is everything all right with my computer, and what should I do? Start it from the
+app menu or with `arch-cleaner gui`. **For now it only shows the status and changes nothing**; updating and cleaning
+are in the terminal version, one click away.
+
 ### Quick start
 
 It works on Arch Linux, EndeavourOS and CachyOS. On other Arch-based systems the installer warns you first.
@@ -116,7 +124,8 @@ python -m unittest discover -s tests     # window tests run when python-textual 
 - `arch_cleaner/checks.py` – checks, read-only, no root
 - `arch_cleaner/config.py` – settings from `/etc/arch-cleaner.conf`
 - `arch_cleaner/state.py` – last result and the console reminder (`~/.cache/arch-cleaner`)
-- `arch_cleaner/app.py` – the window (Textual)
+- `arch_cleaner/app.py` – the terminal version (Textual)
+- `arch_cleaner/gui.py`, `simple.py` – the window (PySide6) and its plain-language texts
 - `arch_cleaner/en.json` – English texts; Polish ones are in the code and serve as keys
 - `scripts/` – the only parts run with `sudo`
 
@@ -158,6 +167,14 @@ Arch Cleaner pokazuje w jednym oknie, **co wymaga uwagi**, i pomaga załatwić t
 
 Program **niczego nie zmienia sam**. Każda zmiana wymaga Twojej zgody.
 Działa **po polsku i po angielsku**: język zmienisz klawiszem `l`.
+
+### Okno dla każdego
+
+<p align="center"><img src="docs/img/gui.png" width="620" alt="Okno Arch Cleaner: aktualizacje, zwolnij miejsce, punkty powrotu, zdrowie komputera"></p>
+
+Proste okno zwykłym językiem: czy z moim komputerem wszystko w porządku i co mam zrobić? Otworzysz je z menu programów
+albo poleceniem `arch-cleaner gui`. **Na razie tylko pokazuje stan i niczego nie zmienia**; aktualizacja i sprzątanie
+są w wersji terminalowej, o jedno kliknięcie dalej.
 
 ### Szybki start
 
@@ -240,7 +257,8 @@ python -m unittest discover -s tests     # testy okna działają, gdy jest pytho
 - `arch_cleaner/checks.py` – kontrole, tylko odczyt, bez roota
 - `arch_cleaner/config.py` – ustawienia z `/etc/arch-cleaner.conf`
 - `arch_cleaner/state.py` – ostatni wynik i przypomnienie w konsoli (`~/.cache/arch-cleaner`)
-- `arch_cleaner/app.py` – okno (Textual)
+- `arch_cleaner/app.py` – wersja terminalowa (Textual)
+- `arch_cleaner/gui.py`, `simple.py` – okno (PySide6) i jego teksty zwykłym językiem
 - `arch_cleaner/en.json` – teksty angielskie; polskie są w kodzie i służą za klucze
 - `scripts/` – jedyne części uruchamiane przez `sudo`
 
