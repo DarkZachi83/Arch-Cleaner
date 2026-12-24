@@ -92,8 +92,13 @@ header() { put '' ''; put "$BOLD$BLUE" "━━ $(t "$@")"; }
 warn()   { put "$YELLOW" "  ! $(t "$@")"; PROBLEMS=$((PROBLEMS + 1)); }
 fail()   { put "$RED$BOLD" "  ✗ $(t "$@")"; note "Pełny log: $LOG_FILE" "Full log: $LOG_FILE"; exit 1; }
 indent() { local l; while IFS= read -r l; do say "      $l"; done <<<"$1"; }
-# Uruchom polecenie, kopiujac jego wyjscie do logu (kod zachowuje pipefail).
-logged() { "$@" 2>&1 | tee -ia "$LOG_FILE"; }
+# Uruchom polecenie, kopiujac jego wyjscie do logu, a w trybie okna takze do okna (kod zachowuje pipefail).
+logged() { "$@" 2>&1 | tee -ia "$LOG_FILE" | to_window; }
+to_window() {
+  local l
+  if (( ! WINDOW )); then cat; return; fi
+  while IFS= read -r l || [[ -n "$l" ]]; do l="${l%$'\r'}"; l="${l##*$'\r'}"; printf '%s\n' "$l"; emit event line text "      $l"; done
+}
 
 confirm() {
   local answer='' question

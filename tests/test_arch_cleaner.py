@@ -817,7 +817,8 @@ class GuiTest(Temp):
 
     def test_consent_is_needed(self):
         self.news = [("2026-12-21", "Reczny krok")]
-        view = self.open_plan()
+        with mock.patch.object(update.config, "snapshot_tool", lambda *a: "none"):  # niezaleznie od tego komputera
+            view = self.open_plan()
         self.assertFalse(view.start_button.isEnabled())
         view.news_box.setChecked(True)
         self.assertFalse(view.start_button.isEnabled())  # brak migawki wymaga osobnej zgody
@@ -825,6 +826,11 @@ class GuiTest(Temp):
         self.assertTrue(view.start_button.isEnabled())
         self.assertIn("--no-snapshot-ok", update.command(not view.plan.snapshot))
         self.assertNotIn("--no-snapshot-ok", update.command(False))
+
+    def test_snapshot_needs_no_extra_consent(self):
+        with mock.patch.object(update.config, "snapshot_tool", lambda *a: "timeshift-btrfs"):
+            view = self.open_plan()
+        self.assertTrue(view.plan.snapshot and view.start_button.isEnabled() and view.risk_box.isHidden())
 
     def test_cancelled_password_changes_nothing(self):
         view = self.open_plan()
@@ -909,6 +915,13 @@ class GuiTest(Temp):
         manager = icons.IconManager(self.root)
         self.assertIn("state_restart", manager.cache | {"state_restart": manager.icon("state_restart")})
         self.assertIn("state_restart", manager.cache)
+
+    def test_state_icons_are_complete(self):
+        for name in ("state_ok", "state_updates", "state_attention", "state_error", "state_unknown"):
+            for size in icons.SIZES:
+                image = QImage(str(icons.ASSETS / f"icons/{size}/{name}.png"))
+                self.assertEqual((image.width(), image.height(), image.hasAlphaChannel()), (size, size, True), (name, size))
+                self.assertEqual(image.pixelColor(0, 0).alpha(), 0, (name, size))
 
     def test_hidpi_uses_bigger_file(self):
         for ratio in (1.0, 1.25, 2.0):
