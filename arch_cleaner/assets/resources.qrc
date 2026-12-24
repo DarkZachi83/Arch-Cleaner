@@ -10,6 +10,7 @@
     <file>icons/16/state_attention.png</file>
     <file>icons/16/state_error.png</file>
     <file>icons/16/state_unknown.png</file>
+    <file>icons/16/state_restart.png</file>
     <file>icons/24/app.png</file>
     <file>icons/24/updates.png</file>
     <file>icons/24/free_space.png</file>
@@ -20,6 +21,7 @@
     <file>icons/24/state_attention.png</file>
     <file>icons/24/state_error.png</file>
     <file>icons/24/state_unknown.png</file>
+    <file>icons/24/state_restart.png</file>
     <file>icons/32/app.png</file>
     <file>icons/32/updates.png</file>
     <file>icons/32/free_space.png</file>
@@ -30,6 +32,7 @@
     <file>icons/32/state_attention.png</file>
     <file>icons/32/state_error.png</file>
     <file>icons/32/state_unknown.png</file>
+    <file>icons/32/state_restart.png</file>
     <file>icons/40/app.png</file>
     <file>icons/40/updates.png</file>
     <file>icons/40/free_space.png</file>
@@ -40,6 +43,7 @@
     <file>icons/40/state_attention.png</file>
     <file>icons/40/state_error.png</file>
     <file>icons/40/state_unknown.png</file>
+    <file>icons/40/state_restart.png</file>
     <file>icons/48/app.png</file>
     <file>icons/48/updates.png</file>
     <file>icons/48/free_space.png</file>
@@ -50,6 +54,7 @@
     <file>icons/48/state_attention.png</file>
     <file>icons/48/state_error.png</file>
     <file>icons/48/state_unknown.png</file>
+    <file>icons/48/state_restart.png</file>
     <file>icons/64/app.png</file>
     <file>icons/64/updates.png</file>
     <file>icons/64/free_space.png</file>
@@ -60,6 +65,7 @@
     <file>icons/64/state_attention.png</file>
     <file>icons/64/state_error.png</file>
     <file>icons/64/state_unknown.png</file>
+    <file>icons/64/state_restart.png</file>
     <file>icons/96/app.png</file>
     <file>icons/96/updates.png</file>
     <file>icons/96/free_space.png</file>
@@ -70,6 +76,7 @@
     <file>icons/96/state_attention.png</file>
     <file>icons/96/state_error.png</file>
     <file>icons/96/state_unknown.png</file>
+    <file>icons/96/state_restart.png</file>
     <file>icons/128/app.png</file>
     <file>icons/128/updates.png</file>
     <file>icons/128/free_space.png</file>
@@ -80,6 +87,7 @@
     <file>icons/128/state_attention.png</file>
     <file>icons/128/state_error.png</file>
     <file>icons/128/state_unknown.png</file>
+    <file>icons/128/state_restart.png</file>
     <file>icons/256/app.png</file>
     <file>icons/256/updates.png</file>
     <file>icons/256/free_space.png</file>
@@ -90,6 +98,7 @@
     <file>icons/256/state_attention.png</file>
     <file>icons/256/state_error.png</file>
     <file>icons/256/state_unknown.png</file>
+    <file>icons/256/state_restart.png</file>
     <file>icons/512/app.png</file>
     <file>icons/512/updates.png</file>
     <file>icons/512/free_space.png</file>
@@ -100,6 +109,7 @@
     <file>icons/512/state_attention.png</file>
     <file>icons/512/state_error.png</file>
     <file>icons/512/state_unknown.png</file>
+    <file>icons/512/state_restart.png</file>
     <file>mascot/archibald.png</file>
   </qresource>
 </RCC>

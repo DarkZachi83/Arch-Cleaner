@@ -917,7 +917,7 @@ class GuiTest(Temp):
         self.assertIn("state_restart", manager.cache)
 
     def test_state_icons_are_complete(self):
-        for name in ("state_ok", "state_updates", "state_attention", "state_error", "state_unknown"):
+        for name in ("state_ok", "state_updates", "state_attention", "state_error", "state_unknown", "state_restart"):
             for size in icons.SIZES:
                 image = QImage(str(icons.ASSETS / f"icons/{size}/{name}.png"))
                 self.assertEqual((image.width(), image.height(), image.hasAlphaChannel()), (size, size, True), (name, size))

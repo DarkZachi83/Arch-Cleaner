@@ -27,7 +27,7 @@ FALLBACK = {
     "state_unknown": ("dialog-question", QStyle.SP_MessageBoxQuestion),
     "back": ("go-previous", QStyle.SP_ArrowBack),
 }
-# Zestaw ikon stanow nie przewiduje osobnego restartu: uzyje ikony "wymagana uwaga".
+# Gdyby zabraklo pliku z ikona restartu, zastapi ja nasza ikona "wymagana uwaga".
 SHARED = {"state_restart": "state_attention"}
 
 
