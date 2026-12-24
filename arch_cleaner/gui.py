@@ -1,4 +1,4 @@
-"""Okno dla Plasmy i innych pulpitow (PySide6). Wersja 0.7 tylko pokazuje stan, niczego nie zmienia."""
+"""Okno dla Plasmy i innych pulpitow (PySide6): stan komputera i bezpieczna aktualizacja."""
 
 from __future__ import annotations
 
@@ -16,10 +16,11 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import __version__, checks, i18n, simple, state
+from . import __version__, checks, i18n, simple, state, update
 from .i18n import tr
 from .icons import IconManager, IconView
 from .theme import HeaderPanel, state_color
+from .updater import UpdateView, update_in_progress
 
 APP_ID = "arch-cleaner-gui"
 MARKS = {checks.OK: "✓", checks.INFO: "•", checks.WARN: "!", checks.ERROR: "✗", checks.UNKNOWN: "?"}
@@ -38,6 +39,7 @@ def terminal_command() -> list[str] | None:
 
 class CheckSignals(QObject):
     done = Signal(object, str)
+    step = Signal(int, int)
 
 
 class CheckTask(QRunnable):
@@ -49,7 +51,14 @@ class CheckTask(QRunnable):
 
     def run(self) -> None:
         try:
-            self.signals.done.emit(state.save(checks.collect()), "")
+            count = 0
+
+            def progress(_name: str) -> None:
+                nonlocal count
+                count += 1
+                self.signals.step.emit(count, len(checks.CHECKS))
+
+            self.signals.done.emit(state.save(checks.collect(progress=progress)), "")
         except Exception as exc:  # noqa: BLE001 — blad ma trafic do okna, a nie zniknac
             self.signals.done.emit(None, str(exc))
 
@@ -110,7 +119,7 @@ class About(QDialog):
         title.setAlignment(Qt.AlignCenter)
         layout.addWidget(title)
         for words in (
-            tr("Opieka nad Arch Linuksem. To okno na razie tylko pokazuje stan komputera i niczego nie zmienia."),
+            tr("Opieka nad Arch Linuksem: bezpieczne aktualizacje, porządki i kontrola stanu komputera."),
             tr("Maskotka: Archibald, mag, który sprząta mopem zamiast czarować kosturem."),
             "© 2026 Rafał Zacharski, MIT\n" + tr("Grafiki powstały w narzędziach OpenAI według projektu autora."),
         ):
@@ -143,7 +152,12 @@ class Window(QMainWindow):
         self.build()
         self.items = [i for i in state.load() if i.lang == i18n.language()]
         self.show_items()
-        QTimer.singleShot(0, self.refresh)
+        # Okno moglo zostac zamkniete w trakcie aktualizacji: wroc do niej.
+        if update_in_progress():
+            self.pages.setCurrentWidget(self.updater)
+            self.updater.watch()
+        else:
+            QTimer.singleShot(0, self.refresh)
 
     # ------------------------------------------------------------------ budowa
     def build(self) -> None:
@@ -206,6 +220,10 @@ class Window(QMainWindow):
         bottom.addWidget(self.menu_button)
         layout.addLayout(bottom)
         self.build_details()
+        self.updater = UpdateView(self.icons)
+        self.updater.back.connect(lambda: self.pages.setCurrentWidget(self.home))
+        self.updater.finished.connect(lambda fresh: self.refresh() if fresh else None)
+        self.pages.addWidget(self.updater)
 
     def make_menu(self) -> QMenu:
         menu = QMenu(self)
@@ -264,7 +282,8 @@ class Window(QMainWindow):
         self.big_title.setStyleSheet(f"color: {state_color(head.level)}" if head.level != checks.UNKNOWN else "")
         self.big_text.setText(head.text)
         self.head = head
-        self.main_button.setText(tr("Zobacz szczegóły") if head.keys else tr("Sprawdź ponownie"))
+        self.main_button.setText(tr("Zaktualizuj bezpiecznie") if self.can_update() else
+                                 tr("Zobacz szczegóły") if head.keys else tr("Sprawdź ponownie"))
         while self.rows.count():
             old = self.rows.takeAt(0).widget()
             if old:
@@ -323,8 +342,14 @@ class Window(QMainWindow):
             "\n" + "\n".join(item.details) if item.details and not unread else "", "\n" + tr("Sprawdzono: {}", when)])))
 
     # ------------------------------------------------------------------- akcje
+    def can_update(self) -> bool:
+        return self.head.icon == "state_updates" and self.head.keys == ("updates",) and os.path.exists(update.ENGINE)
+
     def main_action(self) -> None:
-        if self.head.keys:
+        if self.can_update():
+            self.updater.open_plan(self.items)
+            self.pages.setCurrentWidget(self.updater)
+        elif self.head.keys:
             self.open_details(self.head.keys, self.head.title)
         else:
             self.refresh()
@@ -336,7 +361,11 @@ class Window(QMainWindow):
         self.status.setText(tr("Sprawdzam stan systemu..."))
         self.task = CheckTask()  # referencja, zeby sygnaly przezyly do konca
         self.task.signals.done.connect(self.check_done)
+        self.task.signals.step.connect(self.check_step)
         QThreadPool.globalInstance().start(self.task)
+
+    def check_step(self, number: int, total: int) -> None:
+        self.status.setText(tr("Sprawdzam stan systemu... ({} z {})", number, total))
 
     def check_done(self, items: list[checks.Item] | None, error: str) -> None:
         self.busy = False
@@ -348,7 +377,7 @@ class Window(QMainWindow):
         self.show_items()
 
     def switch_language(self) -> None:
-        if self.busy:
+        if self.busy or self.updater.working:
             self.status.setText(tr("Poczekaj na koniec sprawdzania."))
             return
         i18n.choose("pl" if i18n.language() == "en" else "en")

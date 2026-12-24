@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2005  # echo dodaje koniec linii, ktorego t() celowo nie ma
-# Arch Maintenance 4.0 — Arch Linux i pochodne. Ustawienia: /etc/arch-cleaner.conf
+# Arch Maintenance 4.1 — Arch Linux i pochodne. Ustawienia: /etc/arch-cleaner.conf
 # Uruchamiaj: sudo /usr/local/sbin/arch-cleaner-update (albo klawisz „u” w arch-cleaner).
 #
 # Z opcja --backup-only robi tylko kopie /boot i migawke (np. przed AUR).
 #
+# Dla okna (arch-cleaner gui), przez pkexec: --window uruchamia aktualizacje jako usluge
+# systemowa, ktora nie zalezy od okna i zapisuje postep w /run/arch-cleaner/progress.jsonl.
+# Pytan wtedy nie ma: zgode zbiera okno, a nietypowe sytuacje zatrzymuja prace przed zmianami.
+#
 # Kody wyjscia: 0 = OK / brak aktualizacji, 1 = blad, 2 = anulowano,
-#               3 = zaktualizowano, ale kontrola koncowa zglosila problem.
+#               3 = zaktualizowano, ale kontrola koncowa zglosila problem,
+#               4 = potrzebna decyzja w terminalu; nic nie zmieniono (tylko --window).
 set -Eeuo pipefail
 shopt -s nullglob
 
@@ -45,7 +50,14 @@ CHANGED=0
 SNAPPER_NUMBER='?'
 readonly HOOK_ERROR='==> ERROR|dracut(-install)?(\[[EF]\])?: (FAILED|ERROR|FATAL)|dracut\[[EF]\]'   # mkinitcpio, dracut
 REBOOT=0
+# Po zmianie tych pakietow warto zrestartowac komputer (ta sama lista co w checks.py).
+readonly IMPORTANT='(linux(-lts|-zen|-hardened)?|linux-firmware[^ ]*|systemd|glibc|mkinitcpio|pacman|nvidia[^ ]*|mesa|btrfs-progs|cryptsetup)'
 STEP1='' STEP2=''
+WINDOW=0                # 1 = praca dla okna, bez pytan
+ALLOW_NO_SNAPSHOT=0     # zgoda z okna na aktualizacje bez migawki
+readonly RUN_DIR='/run/arch-cleaner'
+readonly PROGRESS="$RUN_DIR/progress.jsonl"
+readonly UNIT='arch-cleaner-update'
 # Jezyk: --lang, potem sesja, potem system. sudo zwykle czysci LANG, stad locale.conf.
 UI_LANG=''
 case "${LC_ALL:-${LANG:-}}" in ''|C|C.*|POSIX) UI_LANG="$(sed -n 's/^LANG=["'"'"']\{0,1\}//p' /etc/locale.conf 2>/dev/null || true)" ;; *) UI_LANG="${LC_ALL:-$LANG}" ;; esac
@@ -58,7 +70,18 @@ if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
 else
   R='' BOLD='' DIM='' RED='' GREEN='' YELLOW='' BLUE=''
 fi
-put()    { printf '%s%s%s\n' "$1" "$2" "$R"; printf '%s\n' "$2" >> "$LOG_FILE"; }
+# Zdarzenie dla okna: pary klucz wartosc, zapisane jako jedna linia JSON.
+emit() {
+  (( WINDOW )) || return 0
+  local out='' key value
+  while (( $# )); do
+    key="$1"; value="$2"; shift 2
+    value="${value//\\/\\\\}"; value="${value//\"/\\\"}"; value="${value//[[:cntrl:]]/ }"
+    if [[ "$value" =~ ^[0-9]{1,9}$ ]]; then out+=",\"$key\":$((10#$value))"; else out+=",\"$key\":\"$value\""; fi
+  done
+  printf '{%s}\n' "${out#,}" >> "$PROGRESS"
+}
+put()    { printf '%s%s%s\n' "$1" "$2" "$R"; printf '%s\n' "$2" >> "$LOG_FILE"; emit event line text "$2"; }
 # Komunikaty dostaja tekst polski i angielski; sam jeden argument znaczy tresc wspolna.
 t()      { if [[ $# -gt 1 && "$UI_LANG" == en ]]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 say()    { put '' "$(t "$@")"; }
@@ -75,6 +98,7 @@ logged() { "$@" 2>&1 | tee -ia "$LOG_FILE"; }
 confirm() {
   local answer='' question
   question="$(t "$@")"
+  if (( WINDOW )); then return 0; fi   # zgode zebralo okno; brak migawki sprawdza main()
   printf '\n'
   read -r -p "$BOLD$question$R $(t '[t/N]' '[y/N]') " answer || true
   printf '%s -> %s\n' "$question" "${answer:-(-)}" >> "$LOG_FILE"
@@ -283,7 +307,7 @@ show_updates() {
   UPDATES="$(wc -l <<<"$list")"
   info "Pakiety do aktualizacji: $UPDATES" "Packages to update: $UPDATES"
   indent "$(awk '{printf "%-32s %s -> %s\n", $1, $2, $4}' <<<"$list")"
-  important="$(awk '$1 ~ /^(linux(-lts|-zen|-hardened)?|linux-firmware.*|systemd|glibc|mkinitcpio|pacman|nvidia.*|mesa|btrfs-progs|cryptsetup)$/ {printf "%s%s", s, $1; s=", "}' <<<"$list")"
+  important="$(awk -v wzor="^$IMPORTANT\$" '$1 ~ wzor {printf "%s%s", s, $1; s=", "}' <<<"$list")"
   if [[ -n "$important" ]]; then
     info "Ważne dla działania systemu: $important" "Important for the system: $important"
     note 'Po takiej aktualizacji zaplanuj restart.' 'Plan a restart after this update.'
@@ -340,6 +364,7 @@ show_plan() {
 }
 
 backup_boot() {
+  emit event stage name backup
   header "${STEP1}Kopia /boot" "${STEP1}/boot backup"
   local tmp="$ARCHIVE.partial"
   # random-seed pomijamy: ziarna losowosci nie nalezy odtwarzac z kopii.
@@ -358,6 +383,7 @@ backup_boot() {
 
 create_snapshot() {
   [[ "$TOOL" != none ]] || return 0
+  emit event stage name snapshot
   header "${STEP2}Migawka systemu" "${STEP2}System snapshot"
   # Ten opis laczy migawke z kopia /boot; arch-retention.py rozpoznaje po nim swoje pary.
   local comment="Przed aktualizacja pacman $STAMP; boot: ${ARCHIVE##*/}" failed=0
@@ -380,7 +406,7 @@ upgrade() {
   header '[3/4] Aktualizacja pakietów' '[3/4] Updating packages'
   note 'Teraz mówi pacman. Sprawdź listę i potwierdź; „n” niczego nie zmieni.' 'Pacman speaks now. Check the list and confirm; “n” changes nothing.'
   note 'Po rozpoczęciu instalacji nie przerywaj jej i nie wyłączaj komputera.' 'Once the installation starts, do not interrupt it or turn the computer off.'
-  local before=0 rc=0 new_log
+  local before=0 rc=0 new_log important
   local run=(pacman -Syu)
   if [[ -d /run/systemd/system ]] && command -v systemd-inhibit >/dev/null; then
     run=(systemd-inhibit --what=sleep:shutdown:idle --who=arch-maintenance --why='Aktualizacja systemu' "${run[@]}")
@@ -388,7 +414,10 @@ upgrade() {
   if [[ -f "$PACMAN_LOG" ]]; then before="$(wc -l < "$PACMAN_LOG")"; fi
 
   # Celowo bez potoku: pacman zachowuje terminal (kolory, paski, Ctrl+C).
-  "${run[@]}" || rc=$?
+  if (( WINDOW )); then
+    unset 'run[-1]' 'run[-1]'   # zostaje samo systemd-inhibit, jesli jest
+    pacman_for_window env LC_ALL=C.UTF-8 "${run[@]}" || rc=$?
+  else "${run[@]}" || rc=$?; fi
 
   new_log="$(tail -n "+$((before + 1))" "$PACMAN_LOG" 2>/dev/null || true)"
   printf -- '--- pacman.log ---\n%s\n--- koniec ---\n' "$new_log" >> "$LOG_FILE"
@@ -416,6 +445,60 @@ upgrade() {
   fi
   CHANGED="$(grep -cE '\[ALPM\] (upgraded|installed|removed|downgraded|reinstalled) ' <<<"$new_log" || true)"
   ok "Pacman zakończył pracę. Zmienione pakiety: $CHANGED" "Pacman has finished. Packages changed: $CHANGED"
+  important="$({ grep -oE "\[ALPM\] (upgraded|installed) $IMPORTANT " <<<"$new_log" || true; } | awk '{print $3}' | sort -u | paste -sd' ')"
+  if [[ -n "$important" ]]; then
+    REBOOT=1
+    info "Zmieniły się ważne części systemu ($important) — zaplanuj restart." "Important parts of the system changed ($important) — plan a restart."
+  fi
+}
+
+# Proba na sucho: w trybie --print pacman na konflikt odpowiada "nie" i konczy bledem,
+# wiec niczego nie usunie domyslna odpowiedz trybu --noconfirm. Wynik: lista pakietow.
+rehearse() {
+  LC_ALL=C.UTF-8 pacman "$@" --print --print-format '%n' 2>&1
+}
+
+# Pierwsza proba na osobnej kopii baz, zanim powstanie kopia i migawka.
+rehearse_aside() {
+  local dir list rc=0
+  dir="$(mktemp -d /tmp/arch-cleaner.XXXXXX)"
+  chmod 755 "$dir"
+  ln -s /var/lib/pacman/local "$dir/local"
+  if pacman -Sy --dbpath "$dir" --logfile /dev/null >>"$LOG_FILE" 2>&1; then
+    list="$(rehearse -Su --dbpath "$dir" --logfile /dev/null)" || rc=$?
+  else rc=9; fi
+  rm -rf -- "$dir"
+  if (( rc == 9 )); then fail 'Nie udało się pobrać listy pakietów. Sprawdź połączenie z internetem.' 'Could not download the package list. Check your internet connection.'; fi
+  if (( rc )); then needs_terminal "$list"; fi
+}
+
+needs_terminal() {
+  info 'Pacman potrzebuje Twojej decyzji, np. przy konflikcie pakietów:' 'Pacman needs your decision, e.g. about a package conflict:'
+  indent "$(tail -n 15 <<<"$1")"
+  note 'Dokończ aktualizację w terminalu: sudo arch-cleaner-update' 'Finish the update in a terminal: sudo arch-cleaner-update'
+  exit 4
+}
+
+# Aktualizacja bez pytan. Postep to liczba pakietow zmienionych z liczby zaplanowanych.
+pacman_for_window() {
+  local list rc=0 total done=0 line name
+  emit event stage name download
+  LC_ALL=C.UTF-8 pacman -Sy 2>&1 | tee -ia "$LOG_FILE" || return 1
+  # Druga proba na wlasciwych bazach: od niej do instalacji nic sie juz nie zmieni.
+  list="$(rehearse -Su)" || needs_terminal "$list"
+  total="$(grep -cE '^[a-zA-Z0-9@._+-]+$' <<<"$list" || true)"
+  "$@" pacman -Su --noconfirm < /dev/null 2>&1 | while IFS= read -r line; do
+    printf '%s\n' "$line" >> "$LOG_FILE"
+    name="${line%...}"; name="${name##* }"
+    case "$line" in
+      *' downloading...') name="${line% downloading...}"; emit event download package "${name##* }" ;;
+      'upgrading '*...|'installing '*...|'reinstalling '*...|'downgrading '*...)
+        if (( done < total )); then done=$((done + 1)); fi
+        emit event package package "$name" 'done' "$done" total "$total" ;;
+      ':: Running post-transaction hooks'*) emit event stage name hooks ;;
+    esac
+  done || rc=$?
+  return "$rc"
 }
 
 # Czy pliki startowe odpowiadaja modulom i czy initramfs powstal po kernelu?
@@ -518,6 +601,7 @@ summary() {
   fi
   say "  Czas:         $((SECONDS / 60)) min $((SECONDS % 60)) s" "  Time:         $((SECONDS / 60)) min $((SECONDS % 60)) s"
   say "  Log:          $LOG_FILE"
+  emit event result changed "$CHANGED" problems "$PROBLEMS" reboot "$REBOOT" log "$LOG_FILE"
   if (( PROBLEMS )); then
     say ''
     put "$YELLOW$BOLD" "$(t "  ! Problemy do wyjaśnienia: $PROBLEMS (oznaczone wyżej znakiem !). NIE restartuj przed ich rozwiązaniem." "  ! Problems to sort out: $PROBLEMS (marked ! above). Do NOT restart before solving them.")"
@@ -533,25 +617,51 @@ summary() {
   else put "$GREEN$BOLD" "$(t '  ✓ Gotowe. Restart nie jest potrzebny; pozycje z • przejrzyj w wolnej chwili.' '  ✓ Done. No restart needed; look at the items marked • when you have time.')"; fi
 }
 
+# Uruchamia te sama aktualizacje jako usluge systemowa i od razu wraca do okna.
+launch_for_window() {
+  local user='' args=(--window-run --lang "$UI_LANG")
+  if (( ALLOW_NO_SNAPSHOT )); then args+=(--no-snapshot-ok); fi
+  if [[ "${PKEXEC_UID:-}" =~ ^[0-9]+$ ]]; then user="$(id -nu "$PKEXEC_UID" 2>/dev/null || true)"; fi
+  if systemctl is-active --quiet "$UNIT.service"; then echo "$(t 'Aktualizacja już trwa.' 'An update is already running.')" >&2; exit 5; fi
+  install -d -m 755 -- "$RUN_DIR"
+  install -m 644 /dev/null "$PROGRESS"
+  # Przy wylaczaniu komputera system czeka na koniec: SIGCONT niczego nie przerywa.
+  systemd-run --quiet --collect --unit="$UNIT" --description='Arch Cleaner: aktualizacja systemu' \
+    --property=KillSignal=SIGCONT --property=TimeoutStopSec=30min --setenv=SUDO_USER="$user" \
+    "$(readlink -f -- "$0")" "${args[@]}"
+}
+
 main() {
   local mode='' question=()
   while (( $# )); do
     case "$1" in
       --backup-only) mode="$1" ;;
+      --window|--window-run) mode="$1" ;;
+      --no-snapshot-ok) ALLOW_NO_SNAPSHOT=1 ;;
       --lang) UI_LANG="${2:-}"; [[ "$UI_LANG" == pl || "$UI_LANG" == en ]] || { echo '--lang pl|en' >&2; exit 1; }; shift ;;
       *) echo "Nieznana opcja / unknown option: $1" >&2; exit 1 ;;
     esac
     shift
   done
   (( EUID == 0 )) || { echo "$(t "Uruchom jako root: sudo $0" "Run as root: sudo $0")" >&2; exit 1; }
-  [[ -t 0 && -t 1 ]] || { echo "$(t 'Wymagany terminal interaktywny.' 'An interactive terminal is needed.')" >&2; exit 1; }
+  if [[ "$mode" == --window ]]; then launch_for_window; return 0; fi
+  if [[ "$mode" == --window-run ]]; then
+    [[ -f "$PROGRESS" && ! -L "$PROGRESS" ]] || { echo "$PROGRESS?" >&2; exit 1; }
+    WINDOW=1
+    trap 'emit event end code "$?"' EXIT
+  fi
+  (( WINDOW )) || [[ -t 0 && -t 1 ]] || { echo "$(t 'Wymagany terminal interaktywny.' 'An interactive terminal is needed.')" >&2; exit 1; }
   install -d -m 700 -- "$LOG_DIR"
   install -m 600 /dev/null "$LOG_FILE"
   trap 'rc=$?; put "$RED" "$(t "  ✗ Nieoczekiwany błąd: kod $rc, linia $LINENO. Log: $LOG_FILE" "  ✗ Unexpected error: code $rc, line $LINENO. Log: $LOG_FILE")"' ERR
 
-  put "$BOLD" "ARCH MAINTENANCE 4.0 — $STAMP"
+  put "$BOLD" "ARCH MAINTENANCE 4.1 — $STAMP"
   load_config
+  emit event stage name prepare
   preflight
+  if (( WINDOW )) && [[ "$TOOL" == none ]] && (( ! ALLOW_NO_SNAPSHOT )); then
+    fail 'Nie można zrobić migawki, a okno nie dało zgody na aktualizację bez niej.' 'A snapshot is not possible and the window gave no consent to update without one.'
+  fi
   if [[ "$mode" == '--backup-only' ]]; then
     header 'Kopia przed zmianami' 'Backup before changes'
     note 'Pakiety z AUR mogą budować moduły kernela i initramfs, więc punkt powrotu się przydaje.' 'AUR packages can rebuild kernel modules and the initramfs, so a way back is useful.'
@@ -570,8 +680,8 @@ main() {
     summary
     return 0
   fi
-  show_news
-  show_plan
+  if (( WINDOW )); then rehearse_aside
+  else show_news; show_plan; fi
   STEP1='[1/4] ' STEP2='[2/4] '
   if [[ "$TOOL" == none ]]; then
     question=('Zrobić kopię /boot i zaktualizować BEZ migawki?' 'Back up /boot and update WITHOUT a snapshot?')
@@ -581,6 +691,7 @@ main() {
   backup_boot
   create_snapshot
   upgrade
+  emit event stage name checks
   header '[4/4] Kontrola po aktualizacji' '[4/4] Checks after the update'
   health_check
   cleanup

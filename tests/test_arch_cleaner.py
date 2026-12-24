@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from arch_cleaner import checks, config, i18n, simple, state  # noqa: E402
+from arch_cleaner import checks, config, i18n, simple, state, update  # noqa: E402
 from arch_cleaner.checks import ERROR, INFO, OK, UNKNOWN, WARN, Item  # noqa: E402
 
 i18n.use("pl")  # testy sprawdzaja polskie teksty, takze na angielskim systemie
@@ -388,6 +388,53 @@ class SimpleTest(unittest.TestCase):
             self.assertTrue(simple.explain(key), key)
 
 
+class ProgressTest(Temp):
+    def feed(self, *lines):
+        with open(self.root / "p", "a") as fh:
+            fh.write("".join(lines))
+
+    def test_reads_only_real_progress(self):
+        reader = update.Reader(self.root / "p")
+        self.assertEqual((reader.read().percent, reader.read().code), (None, None))  # pliku jeszcze nie ma
+        self.feed('{"event":"stage","name":"backup"}\n{"event":"line","text":"a \\"b\\""}\nsmieci\n[1]\n{"event":"pack')
+        state = reader.read()
+        self.assertEqual((state.stage, state.percent, state.lines), ("backup", None, ['a "b"']))
+        self.feed('age","package":"linux","done":3,"total":8}\n')
+        self.assertEqual((reader.read().stage, reader.read().percent), ("install", 25))  # trzeci dopiero sie instaluje
+        self.feed('{"event":"stage","name":"hooks"}\n')
+        self.assertIsNone(reader.read().percent)
+        self.feed('{"event":"result","changed":8,"problems":0,"reboot":1,"log":"/x"}\n{"event":"end","code":0}\n')
+        state = reader.read()
+        self.assertEqual((state.code, state.changed, state.reboot), (0, 8, True))
+        self.put("p", '{"event":"stage","name":"prepare"}\n')  # nowy przebieg
+        self.assertEqual((reader.read().code, reader.read().stage), (None, "prepare"))
+
+    def test_verdicts(self):
+        def title(**kw):
+            return update.verdict(update.Progress(**kw))[1]
+        self.assertEqual(title(code=0, changed=0), "Komputer jest już aktualny")
+        self.assertEqual(title(code=0, changed=2), "Aktualizacja zakończona")
+        self.assertEqual(title(code=0, changed=2, reboot=True), "Gotowe. Uruchom ponownie komputer")
+        self.assertEqual(title(code=2), "Nic nie zostało zmienione")
+        self.assertEqual(title(code=4, stage="prepare"), "Potrzebna jest Twoja decyzja")
+        self.assertEqual(title(code=1, stage="snapshot"), "Aktualizacja się nie rozpoczęła")
+        for code in (1, 3):
+            self.assertEqual(title(code=code, stage="checks"), "Nie uruchamiaj ponownie komputera")
+        self.assertEqual(title(code=1, stage="install"), "Nie uruchamiaj ponownie komputera")
+
+    def test_news(self):
+        feed = b"""<rss><channel><item><title>Nowe &amp; wazne</title><pubDate>Mon, 21 Dec 2026 10:00:00 +0000</pubDate></item>
+        <item><title>stare</title><pubDate>Tue, 01 Dec 2026 10:00:00 +0000</pubDate></item></channel></rss>"""
+        self.assertEqual(update.parse_news(feed, "2026-12-20"), [("2026-12-21", "Nowe & wazne")])
+
+    def test_plan(self):
+        items = [Item("updates", "", WARN, "", ["Ważne: linux", "", "linux 1 -> 2", "vim 1 -> 2"], 2)]
+        plan = update.plan(items, self.root)
+        self.assertEqual((plan.count, plan.restart, plan.snapshot), (2, True, False))
+        self.put("arch-cleaner.conf", "zle")
+        self.assertTrue(update.plan(items, self.root).error)
+
+
 class ConfigTest(Temp):
     def test_defaults_and_values(self):
         self.assertEqual(config.load(), config.Config())
@@ -517,7 +564,7 @@ class PacnewTest(Temp):
 class LanguageTest(Temp):
     FILES = [Path(__file__).resolve().parent.parent / p for p in (
         "arch_cleaner/checks.py", "arch_cleaner/state.py", "arch_cleaner/app.py", "arch_cleaner/__main__.py",
-        "arch_cleaner/simple.py", "arch_cleaner/gui.py",
+        "arch_cleaner/simple.py", "arch_cleaner/gui.py", "arch_cleaner/update.py", "arch_cleaner/updater.py",
         "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
 
     def setUp(self):
@@ -704,9 +751,15 @@ class GuiTest(Temp):
         super().setUp()
         self.addCleanup(i18n.use, "pl")
         self.app = gui.QApplication.instance() or gui.QApplication([])
-        p = mock.patch.object(checks, "collect", lambda: self.ITEMS)
-        p.start()
-        self.addCleanup(p.stop)
+        for p in (mock.patch.object(checks, "collect", lambda progress=None: self.ITEMS),
+                  mock.patch.object(update, "PROGRESS", self.root / "progress.jsonl"),
+                  mock.patch.object(update, "ENGINE", str(self.root / "engine")),
+                  mock.patch.object(update, "fetch_news", lambda items: self.news),
+                  mock.patch.object(update, "running", lambda: self.running),
+                  mock.patch.object(checks, "on_battery", lambda: False)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.news, self.running = [], False
         self.window = gui.Window()
         self.addCleanup(self.window.deleteLater)
         self.settle()
@@ -734,6 +787,89 @@ class GuiTest(Temp):
         self.window.switch_language()
         self.settle()
         self.assertEqual((self.window.big_title.text(), i18n.detect()), ("Updates available: 2", "en"))
+
+    def open_plan(self):
+        self.put("engine")
+        self.window.show_items()
+        self.assertEqual(self.window.main_button.text(), "Zaktualizuj bezpiecznie")
+        self.window.main_button.click()
+        view, end = self.window.updater, time.time() + 5
+        while not view.news_ready and time.time() < end:
+            self.app.processEvents()
+        return view
+
+    def test_consent_is_needed(self):
+        self.news = [("2026-12-21", "Reczny krok")]
+        view = self.open_plan()
+        self.assertFalse(view.start_button.isEnabled())
+        view.news_box.setChecked(True)
+        self.assertFalse(view.start_button.isEnabled())  # brak migawki wymaga osobnej zgody
+        view.risk_box.setChecked(True)
+        self.assertTrue(view.start_button.isEnabled())
+        self.assertIn("--no-snapshot-ok", update.command(not view.plan.snapshot))
+        self.assertNotIn("--no-snapshot-ok", update.command(False))
+
+    def test_cancelled_password_changes_nothing(self):
+        view = self.open_plan()
+        view.risk_box.setChecked(True)
+        with mock.patch.object(update, "command", lambda allow_no_snapshot: ["sh", "-c", "exit 126"]):
+            view.start_button.click()
+            end = time.time() + 5
+            while view.process is not None and time.time() < end:
+                self.app.processEvents()
+        self.assertEqual(view.plan_error.text(), "Anulowano. Nic się nie zmieniło.")
+        self.assertFalse(view.working)
+
+    def test_progress_and_result(self):
+        view = self.window.updater
+        self.put("progress.jsonl", '{"event":"package","package":"linux","done":2,"total":4}\n')
+        view.watch()
+        self.assertEqual((view.vial.percent, view.work_text.text()), (25, "Instaluję: linux (2 z 4)"))
+        self.assertTrue(view.working)
+        self.put("progress.jsonl", '{"event":"package","package":"linux","done":2,"total":4}\n{"event":"result","changed":4,"problems":0,"reboot":1,"log":""}\n{"event":"end","code":0}\n')
+        view.poll()
+        self.assertFalse(view.working)
+        self.assertFalse(view.reboot_button.isHidden())
+        self.settle()
+
+    def test_vial_shows_liquid_at_the_right_level(self):
+        vial = self.window.updater.vial
+        vial.resize(130, 236)
+        vial.set_active(False)
+        for percent, low, high in ((0, False, False), (50, True, False), (100, True, True)):
+            vial.set_progress(percent)
+            vial.set_level(percent)
+            image = vial.grab().toImage()
+            ratio = image.devicePixelRatio()
+            wet = [abs(c.blue() - c.red()) > 60 for c in (image.pixelColor(int(50 * ratio), int(y * ratio)) for y in (185, 75))]
+            self.assertEqual(wet, [low, high], percent)
+
+    def test_skipped_step_is_not_ticked(self):
+        view = self.window.updater
+        self.put("progress.jsonl", '{"event":"stage","name":"prepare"}\n{"event":"stage","name":"backup"}\n{"event":"stage","name":"download"}\n')
+        view.watch()
+        view.timer.stop()
+        self.assertTrue(view.steps["backup"].text().startswith("✓"))
+        self.assertEqual(view.steps["snapshot"].text(), "–  Tworzę punkt powrotu: pominięto")
+
+    def test_service_that_died_is_an_error(self):
+        view = self.window.updater
+        self.put("progress.jsonl", '{"event":"package","package":"linux","done":2,"total":4}\n')
+        view.watch()
+        view.quiet_since -= 10
+        view.poll()
+        self.assertEqual(view.work_title.text(), "Nie uruchamiaj ponownie komputera")
+        self.assertTrue(view.reboot_button.isHidden())
+        self.settle()
+
+    def test_reopened_window_returns_to_running_update(self):
+        self.running = True
+        self.put("progress.jsonl", '{"event":"stage","name":"snapshot"}\n')
+        window = gui.Window()
+        self.addCleanup(window.deleteLater)
+        self.assertIs(window.pages.currentWidget(), window.updater)
+        self.assertTrue(window.updater.working)
+        window.updater.timer.stop()
 
     def test_every_picture_is_there(self):
         for name in ("app", *icons.SECTIONS):
