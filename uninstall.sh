@@ -14,4 +14,5 @@ sudo rm -f -- /usr/local/bin/arch-cleaner /usr/local/sbin/arch-cleaner-update /u
   /usr/local/lib/systemd/user/arch-cleaner-check.{service,timer}
 systemctl --user daemon-reload
 rm -rf -- "${XDG_CACHE_HOME:-$HOME/.cache}/arch-cleaner" "${XDG_CONFIG_HOME:-$HOME/.config}/arch-cleaner"
-echo "$(t 'Gotowe. Możesz jeszcze usunąć wpis # Arch Cleaner z' 'Done. You can also remove the # Arch Cleaner entry from') ${ZDOTDIR:-$HOME}/.zshrc"
+echo "$(t 'Gotowe. Ustawienia i kopie /boot zostały; ich miejsce podaje' 'Done. Settings and /boot backups stay; their location is in') /etc/arch-cleaner.conf"
+echo "$(t 'Możesz jeszcze usunąć wpis # Arch Cleaner z pliku startowego powłoki (.zshrc, .bashrc albo fish/conf.d).' 'You can also remove the # Arch Cleaner entry from your shell startup file (.zshrc, .bashrc or fish/conf.d).')"

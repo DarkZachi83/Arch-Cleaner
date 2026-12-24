@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2005  # echo dodaje koniec linii, ktorego t() celowo nie ma
-# Arch Maintenance 3.3 — Arch Linux, Btrfs/Timeshift, osobne /boot (ESP).
+# Arch Maintenance 4.0 — Arch Linux i pochodne. Ustawienia: /etc/arch-cleaner.conf
 # Uruchamiaj: sudo /usr/local/sbin/arch-cleaner-update (albo klawisz „u” w arch-cleaner).
 #
 # Z opcja --backup-only robi tylko kopie /boot i migawke (np. przed AUR).
@@ -11,27 +11,39 @@ set -Eeuo pipefail
 shopt -s nullglob
 
 # ---------------------------------------------------------------- konfiguracja
-readonly DATA_MOUNT='/mnt/dane'
-readonly BACKUP_DIR="$DATA_MOUNT/Skrypty/arch-maintenance-backups/boot"
-RETENTION_SCRIPT='/usr/local/sbin/arch-retention.py'
-[[ -f "$RETENTION_SCRIPT" ]] || RETENTION_SCRIPT="$DATA_MOUNT/Skrypty/arch-retention.py"
-readonly RETENTION_SCRIPT
+# Wartosci domyslne; zmienia je /etc/arch-cleaner.conf (te same klucze zna arch_cleaner/config.py).
+readonly CONFIG_FILE='/etc/arch-cleaner.conf'
+BACKUP_DIR='/var/lib/arch-cleaner/boot'
+REQUIRED_MOUNTS=''
+SNAPSHOT_TOOL='auto'      # auto, timeshift-btrfs, timeshift-rsync, snapper, none
+SNAPPER_CONFIG='root'
+# shellcheck disable=SC2034
+BASELINE=''               # tylko dla arch-retention.py
+# shellcheck disable=SC2034
+KEEP_PAIRS=5              # tylko dla arch-retention.py
+KEEP_PKG_VERSIONS=2
+MIN_ROOT_FREE_MIB=5120
+MIN_BOOT_FREE_MIB=64
+readonly MIN_BACKUP_FREE_MIB=1024   # zapas ponad rozmiar kopii
+
+readonly RETENTION_SCRIPT='/usr/local/sbin/arch-retention.py'
 readonly LOG_DIR='/var/log/arch-maintenance'
 readonly PACMAN_LOG='/var/log/pacman.log'
 readonly PACMAN_LOCK='/var/lib/pacman/db.lck'
 readonly LOCK_FILE='/run/arch-maintenance.lock'
-readonly MIN_ROOT_FREE_MIB=5120
-readonly MIN_BOOT_FREE_MIB=64
-readonly MIN_DATA_FREE_MIB=1024     # zapas ponad rozmiar /boot
-readonly KEEP_PKG_VERSIONS=2
 
 STAMP="$(date +%Y-%m-%d_%H-%M-%S)"
 readonly STAMP
 readonly LOG_FILE="$LOG_DIR/update-$STAMP.log"
-readonly ARCHIVE="$BACKUP_DIR/boot-$STAMP.tar.gz"
+ARCHIVE=''      # ustawiane po wczytaniu konfiguracji
+TOOL=''         # wykryte narzedzie do migawek
+BOOT_PARTS=()   # co trafia do kopii, wzgledem /
+BOOT_KNOWN=0    # czy przed zmianami rozpoznano uklad plikow startowych
 PROBLEMS=0   # liczba ostrzezen
 UPDATES=-1   # -1 = nieznana, 0 = brak
 CHANGED=0
+SNAPPER_NUMBER='?'
+readonly HOOK_ERROR='==> ERROR|dracut(-install)?(\[[EF]\])?: (FAILED|ERROR|FATAL)|dracut\[[EF]\]'   # mkinitcpio, dracut
 REBOOT=0
 STEP1='' STEP2=''
 # Jezyk: --lang, potem sesja, potem system. sudo zwykle czysci LANG, stad locale.conf.
@@ -76,13 +88,103 @@ last_upgrade() {   # data ostatniej faktycznej aktualizacji pakietu
 }
 free_mib() { df -Pm -- "$1" | awk 'END {print $4}'; }
 
+load_config() {
+  local line key value
+  if [[ -f "$CONFIG_FILE" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
+      [[ -n "$line" && "$line" != '#'* ]] || continue
+      key="${line%%=*}"; value="${line#*=}"
+      value="${value#[\"\']}"; value="${value%[\"\']}"
+      case "$key" in
+        BACKUP_DIR|REQUIRED_MOUNTS|SNAPSHOT_TOOL|SNAPPER_CONFIG|BASELINE) ;;
+        KEEP_PAIRS|KEEP_PKG_VERSIONS|MIN_ROOT_FREE_MIB|MIN_BOOT_FREE_MIB)
+          [[ "$value" =~ ^[0-9]{1,7}$ ]] || fail "Błąd w $CONFIG_FILE: $line" "Error in $CONFIG_FILE: $line" ;;
+        *) fail "Błąd w $CONFIG_FILE: $line" "Error in $CONFIG_FILE: $line" ;;
+      esac
+      printf -v "$key" '%s' "$value"
+    done < "$CONFIG_FILE"
+  fi
+  [[ "$BACKUP_DIR" == /* && "$SNAPPER_CONFIG" =~ ^[A-Za-z0-9_.-]+$ && $KEEP_PKG_VERSIONS -ge 1 ]] \
+    || fail "Błąd w $CONFIG_FILE: BACKUP_DIR, SNAPPER_CONFIG albo KEEP_PKG_VERSIONS" "Error in $CONFIG_FILE: BACKUP_DIR, SNAPPER_CONFIG or KEEP_PKG_VERSIONS"
+  ARCHIVE="$BACKUP_DIR/boot-$STAMP.tar.gz"
+}
+
+timeshift_mode() {   # btrfs, rsync albo nic, gdy Timeshift nie jest gotowy
+  local cfg=/etc/timeshift/timeshift.json
+  command -v timeshift >/dev/null && [[ -f "$cfg" ]] || return 0
+  if grep -Eq '"btrfs_mode"[[:space:]]*:[[:space:]]*"?true' "$cfg"; then echo btrfs
+  elif grep -Eq '"backup_device_uuid"[[:space:]]*:[[:space:]]*"[^"]+"' "$cfg"; then echo rsync; fi
+}
+
+snapper_ready() { command -v snapper >/dev/null && [[ -f "/etc/snapper/configs/$SNAPPER_CONFIG" ]]; }
+
+# Narzedzie wpisane na stale musi dzialac; wykrywane automatycznie moze sie nie znalezc.
+pick_snapshot_tool() {
+  local mode
+  mode="$(timeshift_mode)"
+  case "$SNAPSHOT_TOOL" in
+    auto)
+      if [[ "$mode" == btrfs && "$(fs_type /)" == btrfs ]]; then TOOL=timeshift-btrfs
+      elif [[ "$mode" == rsync ]]; then TOOL=timeshift-rsync
+      elif snapper_ready; then TOOL=snapper
+      else TOOL=none; fi ;;
+    timeshift-btrfs)
+      [[ "$(fs_type /)" == btrfs ]] || fail 'Katalog / nie znajduje się na Btrfs.' '/ is not on Btrfs.'
+      [[ "$mode" == btrfs ]] || fail 'Timeshift nie jest skonfigurowany w trybie Btrfs.' 'Timeshift is not set to Btrfs mode.'
+      TOOL="$SNAPSHOT_TOOL" ;;
+    timeshift-rsync)
+      [[ "$mode" == rsync ]] || fail 'Timeshift nie jest skonfigurowany w trybie rsync.' 'Timeshift is not set to rsync mode.'
+      TOOL="$SNAPSHOT_TOOL" ;;
+    snapper)
+      snapper_ready || fail "Snapper nie ma konfiguracji: $SNAPPER_CONFIG" "Snapper has no configuration: $SNAPPER_CONFIG"
+      TOOL=snapper ;;
+    none) TOOL=none ;;
+    *) fail "Błąd w $CONFIG_FILE: SNAPSHOT_TOOL=$SNAPSHOT_TOOL" "Error in $CONFIG_FILE: SNAPSHOT_TOOL=$SNAPSHOT_TOOL" ;;
+  esac
+  case "$TOOL" in
+    timeshift-btrfs) ok 'Migawki: Timeshift (Btrfs)' 'Snapshots: Timeshift (Btrfs)' ;;
+    timeshift-rsync) ok 'Migawki: Timeshift (rsync)' 'Snapshots: Timeshift (rsync)' ;;
+    snapper) ok "Migawki: Snapper ($SNAPPER_CONFIG)" "Snapshots: Snapper ($SNAPPER_CONFIG)" ;;
+    none) info 'Migawki: brak skonfigurowanego narzędzia' 'Snapshots: no tool set up' ;;
+  esac
+}
+
+suggest_snapshots() {
+  if command -v timeshift >/dev/null; then
+    note 'Timeshift jest zainstalowany, ale nieskonfigurowany. Uruchom go raz i wybierz rodzaj migawek.' 'Timeshift is installed but not set up. Start it once and choose the snapshot type.'
+  else
+    # Nie instalujemy przed aktualizacja: pacman -S na starej bazie grozi niezgodnymi wersjami.
+    note 'Polecam Timeshift. Zainstaluj go PO aktualizacji: sudo pacman -S timeshift' 'Timeshift is recommended. Install it AFTER the update: sudo pacman -S timeshift'
+    note 'Potem uruchom go raz i wybierz tryb:' 'Then start it once and choose the mode:'
+  fi
+  if [[ "$(fs_type /)" == btrfs ]]; then
+    note 'Btrfs, jeśli system jest w podwoluminie @; w innym układzie rsync albo Snapper.' 'Btrfs if the system is in the @ subvolume; otherwise rsync, or Snapper instead.'
+  else
+    note 'rsync; najlepiej na osobnym dysku, bo pierwsza migawka zajmuje tyle, co system.' 'rsync; best on a separate disk, as the first snapshot takes as much space as the system.'
+  fi
+}
+
 restore_help() {
   header 'Jak wycofać aktualizację' 'How to undo the update'
-  note 'Potrzebne są obie części, bo migawka nie obejmuje /boot.' 'You need both parts, because the snapshot does not include /boot.'
+  local grub='--skip-grub '
+  [[ -d /boot/grub ]] && grub=''
+  if [[ "$TOOL" == none ]]; then
+    note 'Nie ma migawki, więc cofnąć można tylko /boot i pojedyncze pakiety z cache.' 'There is no snapshot, so only /boot and single packages from the cache can go back.'
+  elif [[ -n "$(fs_type /boot)" ]]; then
+    note 'Potrzebne są obie części, bo migawka nie obejmuje /boot.' 'You need both parts, because the snapshot does not include /boot.'
+  fi
   say "  1. sudo sha256sum -c '$ARCHIVE.sha256'"
   say "  2. sudo tar -C / --no-same-owner -xzf '$ARCHIVE'"
-  say "  3. sudo timeshift --restore --skip-grub   # wybierz migawkę z opisem: $STAMP" "  3. sudo timeshift --restore --skip-grub   # choose the snapshot described: $STAMP"
-  say '  4. Uruchom ponownie komputer.' '  4. Restart the computer.'
+  case "$TOOL" in
+    timeshift-*)
+      say "  3. sudo timeshift --restore $grub  # wybierz migawkę z opisem: $STAMP" "  3. sudo timeshift --restore $grub  # choose the snapshot described: $STAMP"
+      say '  4. Uruchom ponownie komputer.' '  4. Restart the computer.' ;;
+    snapper)
+      say "  3. Przywróć migawkę Snappera nr $SNAPPER_NUMBER; sposób zależy od układu podwoluminów:" "  3. Restore Snapper snapshot no. $SNAPPER_NUMBER; the way depends on your subvolume layout:"
+      say '     https://wiki.archlinux.org/title/Snapper' ;;
+    none) say '  3. sudo pacman -U /var/cache/pacman/pkg/NAZWA-WERSJA...' '  3. sudo pacman -U /var/cache/pacman/pkg/NAME-VERSION...' ;;
+  esac
 }
 
 # ----------------------------------------------------------------------- etapy
@@ -90,7 +192,7 @@ preflight() {
   header 'Kontrola wstępna' 'Pre-checks'
   note 'Sprawdzam, czy aktualizację da się bezpiecznie przeprowadzić i cofnąć.' 'Checking that the update can be done and undone safely.'
   local cmd need
-  for cmd in pacman timeshift findmnt tar sha256sum df du awk flock cmp; do
+  for cmd in pacman findmnt tar sha256sum df du awk flock cmp; do
     command -v "$cmd" >/dev/null || fail "Brak wymaganego polecenia: $cmd" "Required command missing: $cmd"
   done
 
@@ -100,25 +202,58 @@ preflight() {
 
   ok 'Narzędzia są dostępne, pacman nie jest zajęty' 'Tools are available, pacman is not busy'
 
-  ls /boot >/dev/null   # wyzwala ewentualny automount
-  [[ "$(fs_type /)" == btrfs ]]            || fail 'Katalog / nie znajduje się na Btrfs.' '/ is not on Btrfs.'
-  [[ "$(fs_type /boot)" == vfat ]]         || fail 'Brak zamontowanej partycji /boot typu vfat.' 'No mounted vfat /boot partition.'
-  [[ "$(fs_type "$DATA_MOUNT")" == ext4 ]] || fail "Brak oczekiwanego woluminu ext4 pod $DATA_MOUNT." "Expected ext4 volume not found at $DATA_MOUNT."
-  grep -Eq '"btrfs_mode"[[:space:]]*:[[:space:]]*"?true' /etc/timeshift/timeshift.json 2>/dev/null \
-    || fail 'Timeshift nie jest skonfigurowany w trybie Btrfs.' 'Timeshift is not set to Btrfs mode.'
-
-  ok "Dyski zamontowane poprawnie: / (Btrfs), /boot (ESP), $DATA_MOUNT (ext4)" "Disks mounted correctly: / (Btrfs), /boot (ESP), $DATA_MOUNT (ext4)"
-  ok 'Timeshift działa w trybie Btrfs' 'Timeshift works in Btrfs mode'
-
-  local kernels=(/boot/vmlinuz-*)
-  [[ -d /boot/loader && ${#kernels[@]} -gt 0 ]] \
-    || fail 'Brakuje oczekiwanych plików w /boot; nie tworzę niepełnej kopii.' 'Expected files are missing in /boot; not making an incomplete backup.'
+  check_mounts
+  pick_snapshot_tool
+  find_boot_parts
 
   (( $(free_mib /) >= MIN_ROOT_FREE_MIB ))     || fail "Na / jest mniej niż $MIN_ROOT_FREE_MIB MiB wolnego." "Less than $MIN_ROOT_FREE_MIB MiB free on /."
   (( $(free_mib /boot) >= MIN_BOOT_FREE_MIB )) || fail "Na /boot jest mniej niż $MIN_BOOT_FREE_MIB MiB wolnego." "Less than $MIN_BOOT_FREE_MIB MiB free on /boot."
-  need=$(( $(du -sm /boot | awk '{print $1}') + MIN_DATA_FREE_MIB ))
-  (( $(free_mib "$DATA_MOUNT") >= need ))      || fail "Na $DATA_MOUNT potrzeba $need MiB wolnego." "$need MiB of free space is needed on $DATA_MOUNT."
-  ok "Wolne miejsce: / $(human_free /), /boot $(human_free /boot), $DATA_MOUNT $(human_free "$DATA_MOUNT")" "Free space: / $(human_free /), /boot $(human_free /boot), $DATA_MOUNT $(human_free "$DATA_MOUNT")"
+  need=$(( $(cd / && du -scm "${BOOT_PARTS[@]}" | awk 'END {print $1}') + MIN_BACKUP_FREE_MIB ))
+  install -d -m 700 -- "$BACKUP_DIR"
+  (( $(free_mib "$BACKUP_DIR") >= need ))      || fail "Na kopię w $BACKUP_DIR potrzeba $need MiB wolnego." "The backup in $BACKUP_DIR needs $need MiB of free space."
+  ok "Wolne miejsce: / $(human_free /), /boot $(human_free /boot), kopie $(human_free "$BACKUP_DIR")" "Free space: / $(human_free /), /boot $(human_free /boot), backups $(human_free "$BACKUP_DIR")"
+}
+
+# Niezamontowane /boot to najgrozniejszy przypadek: kernel trafilby w zle miejsce.
+check_mounts() {
+  local target type
+  ls /boot /efi /boot/efi >/dev/null 2>&1 || true   # wyzwala ewentualny automount
+  while IFS= read -r target; do
+    [[ -n "$target" ]] || continue
+    type="$(fs_type "$target")"
+    [[ -n "$type" && "$type" != autofs ]] || fail "Nie zamontowano: $target" "Not mounted: $target"
+  done < <(tr ' ' '\n' <<<"$REQUIRED_MOUNTS"
+           awk '!/^[[:space:]]*#/ && $2 ~ /^\/(boot|efi|boot\/efi)$/ && $4 !~ /(^|,)noauto(,|$)/ {print $2}' /etc/fstab 2>/dev/null || true)
+  ok 'Dyski zamontowane poprawnie' 'Disks mounted correctly'
+}
+
+find_boot_parts() {
+  local base kernel
+  BOOT_PARTS=(boot)
+  if [[ "$(fs_type /efi)" == vfat ]]; then BOOT_PARTS+=(efi); fi
+  [[ -n "$(find /boot /efi -type f -print -quit 2>/dev/null)" ]] \
+    || fail 'Katalog /boot jest pusty; nie tworzę niepełnej kopii.' '/boot is empty; not making an incomplete backup.'
+  for base in /usr/lib/modules/*/pkgbase; do
+    kernel="$(find_kernel "${base%/pkgbase}" "$(<"$base")")"
+    if [[ -n "$kernel" ]]; then BOOT_KNOWN=1; fi
+    if [[ "$kernel" == /efi/* ]] && (( $(free_mib /efi) < MIN_BOOT_FREE_MIB )); then
+      fail "Na /efi jest mniej niż $MIN_BOOT_FREE_MIB MiB wolnego." "Less than $MIN_BOOT_FREE_MIB MiB free on /efi."
+    fi
+  done
+  if (( ! BOOT_KNOWN )); then
+    info 'Nie rozpoznaję plików startowych w /boot. Kopia obejmie wszystko, ale po aktualizacji sprawdź je sam.' 'Boot files in /boot not recognised. The backup covers everything, but check them yourself after the update.'
+  fi
+}
+
+# Plik kernela na partycji startowej: Arch, kernel-install (EndeavourOS), Limine i podobne.
+find_kernel() {   # katalog modulow, nazwa pakietu
+  local file size
+  if [[ -f "/boot/vmlinuz-$2" ]]; then echo "/boot/vmlinuz-$2"; return 0; fi
+  [[ -f "$1/vmlinuz" ]] || return 0
+  size="$(stat -c %s "$1/vmlinuz")"
+  while IFS= read -r file; do
+    if cmp -s "$1/vmlinuz" "$file"; then echo "$file"; return 0; fi
+  done < <(find /boot /efi -type f -size "${size}c" 2>/dev/null || true)
 }
 
 # Lista aktualizacji bez ruszania bazy pacmana (brak ryzyka partial upgrade).
@@ -127,6 +262,9 @@ show_updates() {
   local rc=0 list important last
   last="$(last_upgrade)"
   info "Ostatnia aktualizacja pakietów: ${last:-brak danych}" "Last package update: ${last:-no data}"
+  if [[ -n "$last" ]] && (( ($(date +%s) - $(date -d "${last% *}" +%s)) / 86400 > 60 )); then
+    info 'Minęło ponad 60 dni, więc zmian będzie dużo. Skopiuj najpierw ważne pliki na inny dysk i przeczytaj komunikaty.' 'More than 60 days have passed, so expect many changes. Copy important files to another disk first and read the news.'
+  fi
   if ! command -v checkupdates >/dev/null; then
     info 'Brak checkupdates (pakiet pacman-contrib) — listę zmian pokaże dopiero pacman.' 'checkupdates is missing (package pacman-contrib) — pacman will show the list.'
     return 0
@@ -161,9 +299,12 @@ show_news() {
 import sys, xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime as when
 last = sys.argv[1][:10]
-for i in ET.parse(sys.stdin.buffer).getroot().findall("./channel/item")[:5]:
+for n, i in enumerate(ET.parse(sys.stdin.buffer).getroot().findall("./channel/item")):
     day = when(i.findtext("pubDate")).strftime("%Y-%m-%d")
-    mark = sys.argv[2] if last and day >= last else "     "
+    new = last and day >= last
+    if n >= 5 and not new:
+        break
+    mark = sys.argv[2] if new else "     "
     print(mark + day + "  " + i.findtext("title", ""))
 ' "$(last_upgrade)" "$(t 'NOWE ' 'NEW  ')" 2>/dev/null)" || news=''
   fi
@@ -181,20 +322,29 @@ for i in ET.parse(sys.stdin.buffer).getroot().findall("./channel/item")[:5]:
 
 show_plan() {
   header 'Co się teraz stanie' 'What happens next'
-  say '  1. Kopia /boot       — kernel i bootloader, których migawka nie obejmuje' '  1. /boot backup       — kernel and bootloader, not covered by the snapshot'
-  say '  2. Migawka Timeshift — punkt powrotu dla systemu' '  2. Timeshift snapshot — a point to return to'
+  say '  1. Kopia /boot       — kernel i pliki startowe' '  1. /boot backup       — kernel and boot files'
+  if [[ "$TOOL" == none ]]; then
+    say '  2. Migawka           — POMINIĘTA, brak narzędzia' '  2. Snapshot           — SKIPPED, no tool'
+  else
+    say '  2. Migawka           — punkt powrotu dla systemu' '  2. Snapshot           — a point to return to'
+  fi
   say '  3. pacman -Syu       — pokaże pakiety i zapyta jeszcze raz' '  3. pacman -Syu        — shows the packages and asks once more'
   say '  4. Kontrola          — czy system jest gotowy do restartu' '  4. Checks             — is the system ready to restart'
-  note 'Jeśli krok 1 lub 2 się nie uda, aktualizacja się nie rozpocznie.' 'If step 1 or 2 fails, the update does not start.'
+  if [[ "$TOOL" == none ]]; then
+    say ''
+    put "$YELLOW$BOLD" "$(t '  Bez migawki nie cofniesz całej aktualizacji jednym poleceniem.' '  Without a snapshot you cannot undo the whole update with one command.')"
+    suggest_snapshots
+  else
+    note 'Jeśli krok 1 lub 2 się nie uda, aktualizacja się nie rozpocznie.' 'If step 1 or 2 fails, the update does not start.'
+  fi
 }
 
 backup_boot() {
   header "${STEP1}Kopia /boot" "${STEP1}/boot backup"
   local tmp="$ARCHIVE.partial"
-  install -d -m 700 -- "$BACKUP_DIR"
   # random-seed pomijamy: ziarna losowosci nie nalezy odtwarzac z kopii.
   if ! ( umask 077
-         tar -C / --exclude='boot/loader/random-seed' -czf "$tmp" boot \
+         tar -C / --exclude='*/loader/random-seed' -czf "$tmp" "${BOOT_PARTS[@]}" \
            && tar -C / -dzf "$tmp" ) 2>&1 | tee -ia "$LOG_FILE"; then
     rm -f -- "$tmp"
     fail 'Kopia /boot nie powstała albo różni się od oryginału.' 'The /boot backup was not made or differs from the original.'
@@ -207,11 +357,22 @@ backup_boot() {
 }
 
 create_snapshot() {
-  header "${STEP2}Migawka systemu (Timeshift)" "${STEP2}System snapshot (Timeshift)"
-  # O = migawka reczna, nie podlega automatycznemu usuwaniu wg harmonogramu.
-  logged timeshift --create --scripted --tags O \
-    --comments "Przed aktualizacja pacman $STAMP; boot: ${ARCHIVE##*/}" \
-    || fail 'Tworzenie migawki nie powiodło się. Aktualizacja zablokowana.' 'Creating the snapshot failed. The update is blocked.'
+  [[ "$TOOL" != none ]] || return 0
+  header "${STEP2}Migawka systemu" "${STEP2}System snapshot"
+  # Ten opis laczy migawke z kopia /boot; arch-retention.py rozpoznaje po nim swoje pary.
+  local comment="Przed aktualizacja pacman $STAMP; boot: ${ARCHIVE##*/}" failed=0
+  case "$TOOL" in
+    timeshift-*)
+      if [[ "$TOOL" == timeshift-rsync ]]; then note 'Tryb rsync kopiuje pliki, więc może to potrwać.' 'Rsync mode copies files, so this may take a while.'; fi
+      # O = migawka reczna, nie podlega automatycznemu usuwaniu wg harmonogramu.
+      logged timeshift --create --scripted --tags O --comments "$comment" || failed=1 ;;
+    snapper)
+      # Bez algorytmu cleanup Snapper sam jej nie usunie.
+      SNAPPER_NUMBER="$(snapper -c "$SNAPPER_CONFIG" create --type single --print-number --description "$comment")" || failed=1
+      [[ "$SNAPPER_NUMBER" =~ ^[0-9]+$ ]] || failed=1
+      say "  Snapper: $SNAPPER_NUMBER" ;;
+  esac
+  (( ! failed )) || fail 'Tworzenie migawki nie powiodło się. Aktualizacja zablokowana.' 'Creating the snapshot failed. The update is blocked.'
   ok 'Migawka gotowa — od tej chwili można wrócić do obecnego stanu.' 'Snapshot ready — from now on you can return to the current state.'
 }
 
@@ -235,7 +396,11 @@ upgrade() {
   if ! grep -q 'transaction started' <<<"$new_log"; then
     header 'Zakończono bez zmian' 'Finished without changes'
     info "Pacman nie zmienił żadnych pakietów (kod $rc): odmowa, brak zmian albo błąd widoczny wyżej." "Pacman changed no packages (code $rc): declined, nothing to do, or the error above."
-    info "Migawka i kopia /boot z $STAMP są zbędne; możesz je usunąć ręcznie." "The snapshot and /boot backup from $STAMP are not needed; you can delete them."
+    info "Kopia z $STAMP nie jest już potrzebna; usuniesz ją w arch-cleaner klawiszem s." "The backup from $STAMP is not needed; you can delete it in arch-cleaner with key s."
+    if (( rc != 0 )); then
+      note 'Jeśli błąd dotyczył kluczy lub podpisów, odśwież klucze i dokończ aktualizację:' 'If the error was about keys or signatures, refresh the keys and finish the update:'
+      note "  sudo pacman -Sy $({ pacman -Qq archlinux-keyring endeavouros-keyring cachyos-keyring 2>/dev/null || true; } | paste -sd' ') && sudo pacman -Su"
+    fi
     if (( rc == 0 )); then exit 0; else exit 2; fi
   fi
   if (( rc != 0 )); then
@@ -245,28 +410,48 @@ upgrade() {
     fail 'Aktualizacja niepełna.' 'Update incomplete.'
   fi
   # Blad hooka po transakcji (np. mkinitcpio) nie zmienia kodu wyjscia pacmana.
-  if grep -q '==> ERROR' <<<"$new_log"; then
+  if grep -qE "$HOOK_ERROR" <<<"$new_log"; then
     warn 'Hook lub skrypt pakietu zgłosił błąd:' 'A hook or package script reported an error:'
-    indent "$(grep '==> ERROR' <<<"$new_log")"
+    indent "$(grep -E "$HOOK_ERROR" <<<"$new_log")"
   fi
   CHANGED="$(grep -cE '\[ALPM\] (upgraded|installed|removed|downgraded|reinstalled) ' <<<"$new_log" || true)"
   ok "Pacman zakończył pracę. Zmienione pakiety: $CHANGED" "Pacman has finished. Packages changed: $CHANGED"
 }
 
-# Czy kernel na ESP jest kompletny, zgodny z modulami i ma aktualny initramfs?
+# Czy pliki startowe odpowiadaja modulom i czy initramfs powstal po kernelu?
 verify_boot() {
-  local base dir name kernel initrd
+  local base dir name kernel initrd file files
   for base in /usr/lib/modules/*/pkgbase; do
     dir="${base%/pkgbase}"; name="$(<"$base")"
-    kernel="/boot/vmlinuz-$name"; initrd="/boot/initramfs-$name.img"
-    if ! cmp -s "$dir/vmlinuz" "$kernel"; then
+    kernel="$(find_kernel "$dir" "$name")"
+    if [[ -z "$kernel" ]]; then
+      files=(/boot/EFI/Linux/*"${dir##*/}"*.efi /efi/EFI/Linux/*"${dir##*/}"*.efi /boot/efi/EFI/Linux/*"${dir##*/}"*.efi)
+      if (( ${#files[@]} )) && [[ -s "${files[0]}" ]]; then ok "Kernel $name: obraz startowy ${files[0]}" "Kernel $name: boot image ${files[0]}"
+      elif (( BOOT_KNOWN )); then warn "Brak kernela $name na partycji startowej" "Kernel $name is missing from the boot partition"
+      else info "Kernel $name: nie rozpoznaję plików startowych, sprawdź je przed restartem" "Kernel $name: boot files not recognised, check them before restarting"; fi
+      continue
+    fi
+    # Podpisany kernel (Secure Boot) jest wiekszy od oryginalu, ale ma w sobie te sama wersje.
+    if ! cmp -s "$dir/vmlinuz" "$kernel" \
+        && ! { (( $(stat -c %s "$kernel") > $(stat -c %s "$dir/vmlinuz") )) && grep -aqF "${dir##*/} " "$kernel"; }; then
       warn "$kernel nie odpowiada modułom w $dir" "$kernel does not match the modules in $dir"
-    elif [[ ! -s "$initrd" ]]; then
-      warn "Brak lub pusty plik $initrd" "$initrd is missing or empty"
-    elif [[ "$initrd" -ot "$kernel" ]]; then
-      warn "$initrd jest starszy niż kernel — sprawdź mkinitcpio" "$initrd is older than the kernel — check mkinitcpio"
+      continue
+    fi
+    if [[ "$kernel" == "/boot/vmlinuz-$name" ]]; then
+      files=("/boot/initramfs-$name.img" "/boot/booster-$name.img" /boot/EFI/Linux/*"$name.efi" /efi/EFI/Linux/*"$name.efi" /boot/efi/EFI/Linux/*"$name.efi")
     else
-      ok "Kernel $name: pliki startowe na /boot są kompletne" "Kernel $name: boot files on /boot are complete"
+      files=("${kernel%/*}"/initr*)
+    fi
+    initrd=''
+    for file in "${files[@]}"; do
+      if [[ -s "$file" ]]; then initrd="$file"; break; fi
+    done
+    if [[ -z "$initrd" ]]; then
+      warn "Kernel $name: brak lub pusty initramfs" "Kernel $name: initramfs missing or empty"
+    elif [[ "$initrd" -ot "$kernel" ]]; then
+      warn "$initrd jest starszy niż kernel — sprawdź jego budowanie" "$initrd is older than the kernel — check how it is built"
+    else
+      ok "Kernel $name: pliki startowe są kompletne" "Kernel $name: boot files are complete"
     fi
   done
 }
@@ -289,7 +474,7 @@ health_check() {
   else ok 'Żadna usługa systemowa nie zgłasza awarii' 'No system service reports a failure'; fi
 
   if command -v pacdiff >/dev/null; then
-    out="$(pacdiff --output 2>/dev/null || true)"
+    out="$(pacdiff --output 2>/dev/null | grep '\.pacnew$' || true)"
     if [[ -n "$out" ]]; then
       info 'Nowe wersje plików konfiguracyjnych czekają na przejrzenie (arch-cleaner, klawisz p):' 'New versions of config files are waiting (arch-cleaner, key p):'; indent "$out"
     else ok 'Brak plików .pacnew do scalenia' 'No .pacnew files to review'; fi
@@ -316,7 +501,7 @@ cleanup() {
     note "Zostawiam po $KEEP_PKG_VERSIONS ostatnie wersje każdego pakietu." "Keeping the last $KEEP_PKG_VERSIONS versions of each package."
     logged paccache -rk"$KEEP_PKG_VERSIONS" || info 'paccache nie powiódł się; nie wpływa to na aktualizację.' 'paccache failed; this does not affect the update.'
   fi
-  if [[ -f "$RETENTION_SCRIPT" ]]; then
+  if [[ -f "$RETENTION_SCRIPT" ]] && command -v python3 >/dev/null; then
     note 'Przegląd migawek i kopii:' 'Snapshots and backups:'
     logged python3 "$RETENTION_SCRIPT" --lang "$UI_LANG" || info 'Nie udało się ocenić retencji; nic nie usunięto.' 'Could not review the snapshots; nothing deleted.'
   fi
@@ -328,7 +513,8 @@ summary() {
     say '  Aktualizacje: brak, system jest aktualny (nie tworzyłem kopii ani migawki)' '  Updates: none, the system is up to date (no backup or snapshot made)'
   else
     say "  Aktualizacje: zmienione pakiety: $CHANGED" "  Updates:      packages changed: $CHANGED"
-    say "  Powrót:       migawka i kopia /boot z $STAMP" "  Way back:     snapshot and /boot backup from $STAMP"
+    if [[ "$TOOL" == none ]]; then say "  Powrót:       tylko kopia /boot z $STAMP (bez migawki)" "  Way back:     only the /boot backup from $STAMP (no snapshot)"
+    else say "  Powrót:       migawka i kopia /boot z $STAMP" "  Way back:     snapshot and /boot backup from $STAMP"; fi
   fi
   say "  Czas:         $((SECONDS / 60)) min $((SECONDS % 60)) s" "  Time:         $((SECONDS / 60)) min $((SECONDS % 60)) s"
   say "  Log:          $LOG_FILE"
@@ -338,13 +524,17 @@ summary() {
     if (( UPDATES != 0 )); then restore_help; fi
     exit 3
   fi
+  if [[ "$TOOL" == none ]] && (( UPDATES != 0 )); then
+    header 'Zanim zaktualizujesz następnym razem' 'Before the next update'
+    suggest_snapshots
+  fi
   say ''
   if (( REBOOT )); then put "$YELLOW$BOLD" "$(t '  → Wszystko gotowe. Zapisz pracę i uruchom ponownie komputer.' '  → All done. Save your work and restart the computer.')"
   else put "$GREEN$BOLD" "$(t '  ✓ Gotowe. Restart nie jest potrzebny; pozycje z • przejrzyj w wolnej chwili.' '  ✓ Done. No restart needed; look at the items marked • when you have time.')"; fi
 }
 
 main() {
-  local mode=''
+  local mode='' question=()
   while (( $# )); do
     case "$1" in
       --backup-only) mode="$1" ;;
@@ -359,12 +549,16 @@ main() {
   install -m 600 /dev/null "$LOG_FILE"
   trap 'rc=$?; put "$RED" "$(t "  ✗ Nieoczekiwany błąd: kod $rc, linia $LINENO. Log: $LOG_FILE" "  ✗ Unexpected error: code $rc, line $LINENO. Log: $LOG_FILE")"' ERR
 
-  put "$BOLD" "ARCH MAINTENANCE 3.3 — $STAMP"
+  put "$BOLD" "ARCH MAINTENANCE 4.0 — $STAMP"
+  load_config
   preflight
   if [[ "$mode" == '--backup-only' ]]; then
     header 'Kopia przed zmianami' 'Backup before changes'
     note 'Pakiety z AUR mogą budować moduły kernela i initramfs, więc punkt powrotu się przydaje.' 'AUR packages can rebuild kernel modules and the initramfs, so a way back is useful.'
-    confirm 'Zrobić kopię /boot i migawkę?' 'Make a /boot backup and a snapshot?' || { info 'Bez kopii.' 'No backup.'; exit 2; }
+    if [[ "$TOOL" == none ]]; then
+      question=('Zrobić kopię /boot (migawki nie będzie)?' 'Make a /boot backup (there will be no snapshot)?')
+    else question=('Zrobić kopię /boot i migawkę?' 'Make a /boot backup and a snapshot?'); fi
+    confirm "${question[@]}" || { info 'Bez kopii.' 'No backup.'; exit 2; }
     backup_boot
     create_snapshot
     return 0
@@ -379,7 +573,10 @@ main() {
   show_news
   show_plan
   STEP1='[1/4] ' STEP2='[2/4] '
-  confirm 'Zaczynamy?' 'Start?' || { say ''; info 'Anulowano. W systemie nic się nie zmieniło.' 'Cancelled. Nothing changed in the system.'; exit 2; }
+  if [[ "$TOOL" == none ]]; then
+    question=('Zrobić kopię /boot i zaktualizować BEZ migawki?' 'Back up /boot and update WITHOUT a snapshot?')
+  else question=('Zaczynamy?' 'Start?'); fi
+  confirm "${question[@]}" || { say ''; info 'Anulowano. W systemie nic się nie zmieniło.' 'Cancelled. Nothing changed in the system.'; exit 2; }
 
   backup_boot
   create_snapshot

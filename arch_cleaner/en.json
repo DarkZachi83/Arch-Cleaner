@@ -48,13 +48,17 @@
    "snapshot",
    "snapshots"
   ],
-  "stara migawka": [
-   "old one",
-   "old ones"
-  ],
   "dysk": [
    "disk",
    "disks"
+  ],
+  "stara": [
+   "old one",
+   "old ones"
+  ],
+  "kopia /boot": [
+   "/boot backup",
+   "/boot backups"
   ]
  },
  "text": {
@@ -124,7 +128,6 @@
   "pacman: kod {}": "pacman: code {}",
   "Migawki": "Snapshots",
   "naciśnij s, aby sprawdzić": "press s to check",
-  "Odczyt migawek Timeshift wymaga hasła sudo.": "Reading Timeshift snapshots needs your sudo password.",
   "Kopie /boot bez migawki (program ich nie usuwa):": "/boot backups without a snapshot (the program doesn't delete them):",
   "{}, usuwanie zablokowane": "{}, deleting blocked",
   "migawki wymagają przeglądu": "snapshots need a look",
@@ -140,7 +143,6 @@
   "mało miejsca na {}": "low space on {}",
   "wystarczy ({})": "enough ({})",
   "Cache pacmana": "pacman cache",
-  "Po udanej aktualizacji zostają dwie ostatnie wersje każdego pakietu.": "After a successful update the two latest versions of each package stay.",
   "{} → wpisz: arch-cleaner  [{}]": "{} → type: arch-cleaner  [{}]",
   "Usuń zaznaczone": "Delete selected",
   "Zachowaj na stałe": "Keep for good",
@@ -184,7 +186,6 @@
   "Nie udało się odczytać migawek. Naciśnij Enter... ": "Could not read the snapshots. Press Enter... ",
   "Usuwana jest migawka razem ze swoją kopią /boot. Zaznaczyłem starsze niż {} najnowszych.": "A snapshot is deleted together with its /boot backup. Those older than the {} newest are selected.",
   "Usuwanie zablokowane: {}": "Deleting blocked: {}",
-  "Migawki Timeshift": "Timeshift snapshots",
   "Brak osieroconych pakietów.": "No orphaned packages.",
   "WAŻNY! ": "IMPORTANT! ",
   "Nic ich nie wymaga, ale możesz ich używać. „Zachowaj na stałe” usuwa pakiet z tej listy, nie z systemu.": "Nothing needs them, but you may still use them. “Keep for good” takes a package off this list, not off the system.",
@@ -206,7 +207,6 @@
   "USUN STARE KOPIE": "DELETE OLD BACKUPS",
   "\n[INFO] Anulowano bez zmian.": "\n[INFO] Cancelled, nothing changed.",
   "[STOP] Lista kandydatow zmienila sie; powtorz podglad.": "[STOP] The list has changed; look at it again.",
-  "[USUWAM] Migawka Timeshift {}...": "[DELETING] Timeshift snapshot {}...",
   "[STOP] Nie usunieto migawki {}; archiwum pozostawione.": "[STOP] Snapshot {} was not deleted; the archive stays.",
   "[UWAGA] Migawka usunieta, archiwum wymaga recznego przegladu: {}": "[WARNING] Snapshot deleted, the archive needs a manual look: {}",
   "[OK] Usunieto pare {} + {}": "[OK] Deleted pair {} + {}",
@@ -270,11 +270,26 @@
   "\nPrzerwano. Rozpoczęty plik został bez zmian, chyba że wyżej widać „Gotowe”.": "\nInterrupted. The file in progress is unchanged, unless you see “Done” above.",
   "\nZałatwione: {} z {}.": "\nSettled: {} of {}.",
   "Kopie oryginałów: {}": "Copies of the originals: {}",
-  "Bezpieczna retencja Timeshift + /boot (domyslnie podglad)": "Safe clean-up of Timeshift + /boot pairs (preview by default)",
   "Podglad jako dane dla arch-cleaner": "Preview as data for arch-cleaner",
   "Usun wszystkie starsze pary po potwierdzeniu": "Delete all older pairs after confirmation",
   "Usun wskazane pary po potwierdzeniu": "Delete the given pairs after confirmation",
   "Liczba najnowszych par do zachowania (min {})": "How many newest pairs to keep (min {})",
-  "--keep musi byc w zakresie {}..100": "--keep must be between {} and 100"
+  "--keep musi byc w zakresie {}..100": "--keep must be between {} and 100",
+  "błąd w ustawieniach": "error in the settings",
+  "brak narzędzia do migawek": "no snapshot tool",
+  "Bez migawek nie cofniesz nieudanej aktualizacji jednym poleceniem.": "Without snapshots you can't undo a failed update with one command.",
+  "Gdy system jest aktualny, zainstaluj Timeshift: sudo pacman -S timeshift": "When the system is up to date, install Timeshift: sudo pacman -S timeshift",
+  "Uruchom go raz i wybierz tryb: Btrfs (system w podwoluminie @) albo rsync.": "Start it once and choose the mode: Btrfs (system in the @ subvolume) or rsync.",
+  "Działa też Snapper z konfiguracją „root”.": "Snapper with a “root” configuration works too.",
+  "Klawisz s pokazuje same kopie /boot.": "Key s shows the /boot backups alone.",
+  "Odczyt migawek wymaga hasła sudo.": "Reading snapshots needs your sudo password.",
+  "migawki: {}": "snapshots: {}",
+  "Po udanej aktualizacji zostają ostatnie wersje każdego pakietu (KEEP_PKG_VERSIONS w ustawieniach).": "After a successful update the latest versions of each package stay (KEEP_PKG_VERSIONS in the settings).",
+  "Nie ma jeszcze żadnych kopii ani migawek.": "There are no backups or snapshots yet.",
+  "Migawki i kopie /boot": "Snapshots and /boot backups",
+  "[USUWAM] Migawka {}...": "[DELETING] Snapshot {}...",
+  "Bezpieczna retencja migawek i kopii /boot (domyslnie podglad)": "Safe clean-up of snapshots and /boot backups (preview by default)",
+  "Błąd w ustawieniach: {}": "Error in the settings: {}",
+  "Nie podłączono: {}": "Not mounted: {}"
  }
 }

@@ -23,21 +23,21 @@
 Arch needs a little regular care: updates, a look at `.pacnew` files, clearing old snapshots.
 Arch Cleaner shows **what needs attention** in one window and helps you deal with it safely.
 
-- **Updates:** backs up `/boot` and creates a Timeshift snapshot first, then runs `pacman -Syu`
+- **Updates:** backs up `/boot` and creates a snapshot (Timeshift or Snapper) first, then runs `pacman -Syu`
   and checks that the kernel and initramfs on `/boot` are complete.
 - **AUR:** shows what is waiting (browsers and mail first) and updates it with yay or paru, after an optional backup.
 - **Snapshots:** deletes old ones together with their `/boot` backup.
 - **Orphaned packages:** you choose what to remove and what to keep for good.
 - **`.pacnew` files:** differences, advice for the file, and a choice: keep yours, take the new one or merge.
 - **System status:** kernel, NVIDIA driver, DKMS modules, retired Flatpak apps, services, network drives, disk space and package cache.
-- **A reminder in zsh:** one line in the first console of the day, only when something needs attention.
+- **A reminder in bash, zsh or fish:** one line in the first console of the day, only when something needs attention.
 
 The program **never changes anything on its own**. Every change needs your consent.
 It speaks **English and Polish**: press `l` to switch.
 
 ### Quick start
 
-You need Arch Linux with `/` on Btrfs, `/boot` as the EFI partition (vfat) and Timeshift in Btrfs mode.
+It works on Arch Linux, EndeavourOS and CachyOS. On other Arch-based systems the installer warns you first.
 
 ```
 git clone https://github.com/DarkZachi83/Arch-Cleaner.git && cd Arch-Cleaner
@@ -45,12 +45,21 @@ git clone https://github.com/DarkZachi83/Arch-Cleaner.git && cd Arch-Cleaner
 arch-cleaner
 ```
 
-The installer offers to add `python-textual` and `pacman-contrib` if they are missing.
+The installer shows what it found on your computer and asks before it does anything. It offers to add
+`python-textual` and `pacman-contrib`; if the system is out of date, it suggests a full update first.
 Update: `git pull && ./install.sh`. Remove: `./uninstall.sh` (backups and snapshots stay).
 
-> **Adjust it to your computer first.** The author's settings are written in the scripts: `/boot` backups go to
-> `/mnt/dane` (ext4), and `BASELINE` in `scripts/arch-retention.py` names one protected snapshot.
-> Without that snapshot, deleting is blocked.
+### Snapshots and settings
+
+| Your computer | What the update does |
+|---|---|
+| Timeshift set up (Btrfs or rsync) | `/boot` backup + Timeshift snapshot |
+| Snapper with a `root` configuration | `/boot` backup + Snapper snapshot |
+| Neither | suggests Timeshift; updates with only a `/boot` backup, and only if you agree |
+
+Settings are in `/etc/arch-cleaner.conf`: where the backups go (`BACKUP_DIR`, best on another disk), the snapshot
+tool, one protected snapshot (`BASELINE`), how many pairs to keep and the free space required. A mistake in this file
+stops the program instead of being guessed around.
 
 ### Keys
 
@@ -91,8 +100,9 @@ sudo arch-pacnew.py              # .pacnew files, one by one
 
 ### Limits – read before you trust it
 
-- It has been used on **one computer** so far: the author's laptop with systemd-boot and an NVIDIA card.
-- A snapshot doesn't include `/boot`, so going back means restoring **both** the `/boot` backup and the snapshot.
+- On real hardware it has been used on **one computer** so far: the author's laptop (Btrfs, Timeshift, systemd-boot,
+  NVIDIA). Snapper, rsync, GRUB, `/efi`, Limine and unified kernel images were tested only in simulations.
+- If `/boot` is a separate partition, a snapshot doesn't include it, so going back means restoring **both** the `/boot` backup and the snapshot.
 - If your snapshots include `@home`, restoring them can also take your personal files back in time.
 - Snapshots on the same disk are **not a backup** against disk failure.
 - AUR packages are made by users: read the changes yay shows. Packages ending in `-git` are not checked.
@@ -104,6 +114,7 @@ python -m unittest discover -s tests     # window tests run when python-textual 
 ```
 
 - `arch_cleaner/checks.py` – checks, read-only, no root
+- `arch_cleaner/config.py` – settings from `/etc/arch-cleaner.conf`
 - `arch_cleaner/state.py` – last result and the console reminder (`~/.cache/arch-cleaner`)
 - `arch_cleaner/app.py` – the window (Textual)
 - `arch_cleaner/en.json` – English texts; Polish ones are in the code and serve as keys
@@ -136,21 +147,21 @@ just keep the copyright and license notice. The program comes without any warran
 Arch wymaga odrobiny regularnej opieki: aktualizacji, przejrzenia plików `.pacnew`, usunięcia starych migawek.
 Arch Cleaner pokazuje w jednym oknie, **co wymaga uwagi**, i pomaga załatwić to bezpiecznie.
 
-- **Aktualizacje:** najpierw kopia `/boot` i migawka Timeshift, potem `pacman -Syu` i kontrola,
+- **Aktualizacje:** najpierw kopia `/boot` i migawka (Timeshift albo Snapper), potem `pacman -Syu` i kontrola,
   czy kernel i initramfs na `/boot` są kompletne.
 - **AUR:** pokazuje, co czeka (przeglądarki i poczta na początku), i aktualizuje przez yay albo paru, po opcjonalnej kopii.
 - **Migawki:** usuwa stare razem z ich kopią `/boot`.
 - **Osierocone pakiety:** wybierasz, co usunąć, a co zachować na stałe.
 - **Pliki `.pacnew`:** różnice, rada do konkretnego pliku i wybór: zostaw swój, weź nowy albo scal.
 - **Stan systemu:** kernel, sterownik NVIDIA, moduły DKMS, wycofane aplikacje Flatpak, usługi, dyski sieciowe, miejsce i cache pakietów.
-- **Przypomnienie w zsh:** jedna linijka w pierwszej konsoli dnia, tylko gdy coś wymaga uwagi.
+- **Przypomnienie w bash, zsh lub fish:** jedna linijka w pierwszej konsoli dnia, tylko gdy coś wymaga uwagi.
 
 Program **niczego nie zmienia sam**. Każda zmiana wymaga Twojej zgody.
 Działa **po polsku i po angielsku**: język zmienisz klawiszem `l`.
 
 ### Szybki start
 
-Potrzebujesz Arch Linuksa z `/` na Btrfs, `/boot` jako partycją EFI (vfat) i Timeshift w trybie Btrfs.
+Działa na Arch Linux, EndeavourOS i CachyOS. Na innych systemach opartych na Archu instalator najpierw ostrzeże.
 
 ```
 git clone https://github.com/DarkZachi83/Arch-Cleaner.git && cd Arch-Cleaner
@@ -158,12 +169,21 @@ git clone https://github.com/DarkZachi83/Arch-Cleaner.git && cd Arch-Cleaner
 arch-cleaner
 ```
 
-Instalator zaproponuje `python-textual` i `pacman-contrib`, jeśli ich brakuje.
+Instalator pokazuje, co znalazł na Twoim komputerze, i pyta, zanim cokolwiek zrobi. Zaproponuje
+`python-textual` i `pacman-contrib`; jeśli system jest nieaktualny, najpierw zaleci pełną aktualizację.
 Nowa wersja: `git pull && ./install.sh`. Usunięcie: `./uninstall.sh` (kopie i migawki zostają).
 
-> **Najpierw dopasuj go do swojego komputera.** W skryptach są ustawienia autora: kopie `/boot` trafiają na
-> `/mnt/dane` (ext4), a `BASELINE` w `scripts/arch-retention.py` wskazuje jedną chronioną migawkę.
-> Bez tej migawki usuwanie jest zablokowane.
+### Migawki i ustawienia
+
+| Twój komputer | Co robi aktualizacja |
+|---|---|
+| Skonfigurowany Timeshift (Btrfs albo rsync) | kopia `/boot` + migawka Timeshift |
+| Snapper z konfiguracją `root` | kopia `/boot` + migawka Snappera |
+| Żadne z nich | poleca Timeshift; aktualizuje z samą kopią `/boot` i tylko za Twoją zgodą |
+
+Ustawienia są w `/etc/arch-cleaner.conf`: miejsce na kopie (`BACKUP_DIR`, najlepiej na innym dysku), narzędzie do
+migawek, jedna chroniona migawka (`BASELINE`), liczba zachowywanych par i wymagane wolne miejsce. Błąd w tym pliku
+zatrzymuje program, zamiast skłaniać go do zgadywania.
 
 ### Klawisze
 
@@ -204,8 +224,9 @@ sudo arch-pacnew.py              # pliki .pacnew, jeden po drugim
 
 ### Ograniczenia – przeczytaj, zanim zaufasz
 
-- Program działał dotąd na **jednym komputerze**: laptopie autora z systemd-boot i kartą NVIDIA.
-- Migawka nie obejmuje `/boot`, więc powrót wymaga przywrócenia **obu** części: kopii `/boot` i migawki.
+- Na prawdziwym sprzęcie program działał dotąd na **jednym komputerze**: laptopie autora (Btrfs, Timeshift,
+  systemd-boot, NVIDIA). Snapper, rsync, GRUB, `/efi`, Limine i obrazy UKI były sprawdzane tylko w symulacji.
+- Jeśli `/boot` jest osobną partycją, migawka jej nie obejmuje, więc powrót wymaga przywrócenia **obu** części: kopii `/boot` i migawki.
 - Jeśli Twoje migawki obejmują `@home`, ich przywrócenie może cofnąć także Twoje prywatne pliki.
 - Migawki na tym samym dysku **nie są kopią zapasową** na wypadek awarii dysku.
 - Pakiety AUR tworzą użytkownicy: czytaj zmiany, które pokazuje yay. Pakiety `-git` nie są sprawdzane.
@@ -217,6 +238,7 @@ python -m unittest discover -s tests     # testy okna działają, gdy jest pytho
 ```
 
 - `arch_cleaner/checks.py` – kontrole, tylko odczyt, bez roota
+- `arch_cleaner/config.py` – ustawienia z `/etc/arch-cleaner.conf`
 - `arch_cleaner/state.py` – ostatni wynik i przypomnienie w konsoli (`~/.cache/arch-cleaner`)
 - `arch_cleaner/app.py` – okno (Textual)
 - `arch_cleaner/en.json` – teksty angielskie; polskie są w kodzie i służą za klucze

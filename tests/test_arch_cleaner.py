@@ -1,7 +1,9 @@
 import ast
 import hashlib
 import importlib.util
+import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -12,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from arch_cleaner import checks, i18n, state  # noqa: E402
+from arch_cleaner import checks, config, i18n, state  # noqa: E402
 from arch_cleaner.checks import ERROR, INFO, OK, UNKNOWN, WARN, Item  # noqa: E402
 
 i18n.use("pl")  # testy sprawdzaja polskie teksty, takze na angielskim systemie
@@ -30,8 +32,10 @@ class Temp(unittest.TestCase):
         self.root = Path(tmp.name)
         env = mock.patch.dict(os.environ, XDG_CACHE_HOME=str(self.root / "cache"),
                               XDG_CONFIG_HOME=str(self.root / "config"))
-        env.start()
-        self.addCleanup(env.stop)
+        conf = mock.patch.object(config, "FILE", self.root / "arch-cleaner.conf")
+        for patch in (env, conf):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def put(self, path, text=""):
         p = self.root / path
@@ -220,72 +224,182 @@ retention = script("arch-retention")
 pacnew = script("arch-pacnew")
 
 
+BASE = "2026-03-08_20-48-49"
+
+
 class RetentionTest(Temp):
+    """Te same zasady dla Timeshift, Snappera i samych kopii /boot."""
+    KIND = "timeshift"
+
     def setUp(self):
         super().setUp()
-        self.snaps = [(retention.BASELINE, "O  baza"), ("2026-04-01_00-00-00", "D  ")]
         self.stubborn = False
-        for day in range(1, 8):
-            stamp = f"2026-05-0{day}_10-00-00"
-            name = f"boot-{stamp}.tar.gz"
-            self.put(name, stamp)
-            self.put(name + ".sha256", hashlib.sha256(stamp.encode()).hexdigest() + f"  {self.root / name}\n")
-            self.snaps.append((f"2026-05-0{day}_10-00-09", f"O  Przed aktualizacja pacman {stamp}; boot: {name}"))
-        for p in (mock.patch.object(retention.subprocess, "run", self.timeshift),
-                  mock.patch.object(retention.sys, "stdin", mock.Mock(isatty=lambda: True)),
-                  mock.patch("builtins.print")):
+        self.stamps = [f"2026-05-0{day}_10-00-00" for day in range(1, 8)]
+        for stamp in self.stamps:
+            self.archive(stamp)
+        self.names = self.make_snapshots()
+        for p in (mock.patch.object(retention.subprocess, "run", self.tool),
+                  mock.patch.object(retention.sys, "stdin", mock.Mock(isatty=lambda: True)), mock.patch("builtins.print")):
             p.start()
             self.addCleanup(p.stop)
 
-    def timeshift(self, cmd, **kw):
-        if "--delete" in cmd and not self.stubborn:
-            self.snaps = [s for s in self.snaps if s[0] != cmd[cmd.index("--snapshot") + 1]]
-        return subprocess.CompletedProcess(cmd, 0, self.listing(), "")
+    def archive(self, stamp):
+        name = f"boot-{stamp}.tar.gz"
+        self.put(name, stamp)
+        self.put(name + ".sha256", hashlib.sha256(stamp.encode()).hexdigest() + f"  {self.root / name}\n")
 
-    def listing(self):
-        return "Num     Name                 Tags  Description\n" + "".join(
-            f"{i}    >  {n}  {t}\n" for i, (n, t) in enumerate(self.snaps))
+    def comment(self, stamp):
+        return f"Przed aktualizacja pacman {stamp}; boot: boot-{stamp}.tar.gz"
+
+    def make_snapshots(self):
+        self.source, self.base = retention.Timeshift(), BASE
+        self.snaps = {BASE: "O  baza", "2026-04-01_00-00-00": "D", "2026-04-02_00-00-00": "D  " + self.comment(self.stamps[0])}
+        names = [s[:-2] + "09" for s in self.stamps]
+        self.snaps.update({n: "O  " + self.comment(s) for n, s in zip(names, self.stamps)})
+        return names
+
+    def tool(self, cmd, **kw):
+        if "--delete" in cmd and not self.stubborn:
+            del self.snaps[cmd[cmd.index("--snapshot") + 1]]
+        out = "Num     Name                 Tags  Description\n" + "".join(
+            f"{i}    >  {n}  {t}\n" for i, (n, t) in enumerate(self.snaps.items()))
+        return subprocess.CompletedProcess(cmd, 0, out, "")
 
     def delete(self, names, answer=retention.CONFIRM):
         with mock.patch("builtins.input", return_value=answer):
-            return retention.delete(self.root, 5, names)
+            return retention.delete(self.source, self.root, 5, names, self.base)
 
     def archives(self):
         return len(list(self.root.glob("boot-*.tar.gz")))
 
+    def role(self, name):
+        data = retention.as_data(self.source.read(), self.root, 5, self.base)
+        return {s["name"]: s["role"] for s in data["snapshots"]}.get(name)
+
     def test_roles(self):
-        roles = [s["role"] for s in retention.as_data(self.listing(), self.root, 5)["snapshots"]]
-        self.assertEqual(roles, ["baseline", "other", "candidate", "candidate", "kept", "kept", "kept", "newest", "newest"])
+        self.assertEqual([self.role(n) for n in self.names], ["candidate"] * 2 + ["kept"] * 3 + ["newest"] * 2)
 
     def test_apply_keeps_five(self):
         self.assertEqual(self.delete(None), 0)
-        self.assertEqual((self.archives(), len(self.snaps)), (5, 7))
+        self.assertEqual(self.archives(), 5)
+        self.assertEqual([self.role(n) for n in self.names[:3]], [None, None, "kept"])
 
     def test_chosen_pair(self):
-        self.assertEqual(self.delete(["2026-05-03_10-00-09"]), 0)
-        self.assertEqual((self.archives(), len(self.snaps)), (6, 8))
+        self.assertEqual(self.delete([self.names[2]]), 0)
+        self.assertEqual((self.archives(), self.role(self.names[2])), (6, None))
 
-    def test_refuses_protected_foreign_and_newest(self):
-        for name in (retention.BASELINE, "2026-04-01_00-00-00", "2026-05-06_10-00-09", "2026-05-07_10-00-09", "--all"):
-            self.assertEqual(self.delete(["2026-05-01_10-00-09", name]), 1, name)
-        self.assertEqual((self.archives(), len(self.snaps)), (7, 9))
+    def test_refuses_newest_and_unknown(self):
+        for name in (self.names[5], self.names[6], "--all", "0"):
+            self.assertEqual(self.delete([self.names[0], name]), 1, name)
+        self.assertEqual(self.archives(), 7)
 
     def test_cancel(self):
         self.assertEqual(self.delete(None, "tak"), 2)
-        self.assertEqual(len(self.snaps), 9)
+        self.assertEqual(self.archives(), 7)
 
-    def test_blocked_by_bad_archive_or_missing_baseline(self):
+    def test_bad_archive_blocks_everything(self):
         self.put("boot-2026-05-04_10-00-00.tar.gz", "zepsute")
         self.assertEqual(self.delete(None), 1)
-        self.put("boot-2026-05-04_10-00-00.tar.gz", "2026-05-04_10-00-00")
-        self.snaps.pop(0)
-        self.assertEqual(self.delete(None), 1)
         self.assertEqual(self.archives(), 7)
+
+
+class TimeshiftRulesTest(RetentionTest):
+    def test_refuses_foreign_and_baseline(self):
+        for name in (BASE, "2026-04-01_00-00-00", "2026-04-02_00-00-00"):
+            self.assertEqual(self.delete([name]), 1, name)
+        self.assertEqual((self.role(BASE), self.role("2026-04-02_00-00-00")), ("baseline", "other"))
+
+    def test_missing_baseline_blocks_only_when_set(self):
+        del self.snaps[BASE]
+        self.assertEqual(self.delete(None), 1)
+        self.base = ""
+        self.assertEqual(self.delete(None), 0)
 
     def test_archive_stays_when_snapshot_survives(self):
         self.stubborn = True
         self.assertEqual(self.delete(None), 1)
         self.assertEqual(self.archives(), 7)
+
+
+class SnapperTest(RetentionTest):
+    def make_snapshots(self):
+        self.source, self.base = retention.Snapper("root"), ""
+        row = {"type": "single", "date": "x", "cleanup": "", "active": False, "default": False, "userdata": None}
+        self.rows = [{**row, "number": 0, "description": "current"},
+                     {**row, "number": 3, "type": "pre", "cleanup": "number", "description": "pacman -Syu"}]
+        # Numery 8..14: kolejnosc tekstowa ("10" < "8") bylaby bledna.
+        self.rows += [{**row, "number": i, "description": self.comment(s)} for i, s in enumerate(self.stamps, 8)]
+        return [str(i) for i in range(8, 15)]
+
+    def tool(self, cmd, **kw):
+        if "delete" in cmd and not self.stubborn:
+            self.rows = [r for r in self.rows if str(r["number"]) != cmd[-1]]
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({"root": self.rows}), "")
+
+    def test_never_touches_active_or_foreign(self):
+        self.rows[2]["active"] = True
+        for name in ("3", "8"):
+            self.assertEqual(self.delete([name]), 1, name)
+        self.assertEqual(self.role("8"), "other")
+
+
+class ArchivesOnlyTest(RetentionTest):
+    def make_snapshots(self):
+        self.source, self.base = retention.ArchivesOnly(self.root), ""
+        return self.stamps
+
+    def test_no_folder_yet(self):
+        self.assertEqual(retention.ArchivesOnly(self.root / "brak").read(), [])
+
+
+class ConfigTest(Temp):
+    def test_defaults_and_values(self):
+        self.assertEqual(config.load(), config.Config())
+        self.put("arch-cleaner.conf", "# x\nBACKUP_DIR=/mnt/dane/kopie\nREQUIRED_MOUNTS=/boot /mnt/dane\nKEEP_PAIRS=7\n")
+        cfg = config.load()
+        self.assertEqual((cfg.backup_dir, cfg.required_mounts, cfg.keep_pairs), (Path("/mnt/dane/kopie"), ("/boot", "/mnt/dane"), 7))
+
+    def test_mistakes_stop(self):
+        for bad in ("KEEP_PAIR=5", "KEEP_PAIRS=1", "KEEP_PAIRS=pięć", "BACKUP_DIR=kopie", "SNAPSHOT_TOOL=x", "cokolwiek", "SNAPPER_CONFIG=../x"):
+            self.put("arch-cleaner.conf", bad)
+            with self.assertRaises(ValueError, msg=bad):
+                config.load()
+
+    def test_engine_knows_the_same_keys(self):
+        engine = (Path(__file__).resolve().parent.parent / "scripts/system-update.sh").read_text()
+        block = engine.split('case "$key" in')[1].split("*)")[0]
+        keys = {k.lower() for k in re.findall(r"[A-Z_]{5,}", block.replace("CONFIG_FILE", ""))}
+        self.assertEqual(keys, set(config.Config.__dataclass_fields__))
+
+    def test_tool_detection(self):
+        cfg, find = config.Config(), lambda: config.snapshot_tool(config.Config(), self.root)
+        self.assertEqual(find(), "none")
+        self.put("usr/bin/snapper")
+        self.assertEqual(find(), "none")
+        self.put("etc/snapper/configs/root")
+        self.assertEqual(find(), "snapper")
+        self.put("usr/bin/timeshift")
+        self.assertEqual(find(), "snapper")
+        self.put("etc/timeshift/timeshift.json", '{"btrfs_mode" : "false", "backup_device_uuid" : ""}')
+        self.assertEqual(find(), "snapper")
+        self.put("etc/timeshift/timeshift.json", '{"btrfs_mode" : "false", "backup_device_uuid" : "abc"}')
+        self.assertEqual(find(), "timeshift-rsync")
+        self.put("etc/timeshift/timeshift.json", '{"btrfs_mode" : "true"}')
+        self.assertEqual(find(), "timeshift-btrfs")
+        cfg.snapshot_tool = "none"
+        self.assertEqual(config.snapshot_tool(cfg, self.root), "none")
+
+    def test_status_items(self):
+        self.assertEqual(checks.snapshots(self.root).level, INFO)
+        self.put("arch-cleaner.conf", "zle")
+        self.assertEqual(checks.snapshots(self.root).level, ERROR)
+
+    def test_disks_once_per_device(self):
+        self.put("proc/self/mounts", "/dev/nvme0n1p2 / btrfs rw 0 0\n/dev/nvme0n1p2 /home btrfs rw 0 0\n"
+                 "/dev/nvme0n1p1 /boot vfat rw 0 0\n//nas/x /mnt/x cifs rw 0 0\n/dev/sdb1 /mnt/inne ext4 rw 0 0\n")
+        for d in ("home", "boot"):
+            (self.root / d).mkdir()
+        self.assertEqual([line.split()[0] for line in checks.disk(self.root).details], ["/", "/boot"])
 
 
 class PacnewTest(Temp):
@@ -397,6 +511,7 @@ class LanguageTest(Temp):
             self.assertEqual((i18n.plural(1, "pakiet", "", ""), i18n.plural(3, "pakiet", "", "")), ("1 package", "3 packages"))
 
     def test_results_in_other_language_are_not_mixed(self):
+        self.put("arch-cleaner.conf", "SNAPSHOT_TOOL=snapper")
         state.save([Item("snapshots", "Migawki", OK, "6 migawek")])
         i18n.use("en")
         self.assertEqual(state.save([checks.snapshots(self.root)])[0].summary, "press s to check")
@@ -410,10 +525,10 @@ class LanguageTest(Temp):
 
     def test_english_confirmation_phrase(self):
         i18n.use("en")
-        with mock.patch.object(retention, "timeshift_list", lambda: ""), mock.patch("builtins.print"), \
+        with mock.patch("builtins.print"), \
              mock.patch.object(retention, "choose", lambda *a: [("s", "a")]), mock.patch.object(retention.sys, "stdin"), \
              mock.patch("builtins.input", return_value="USUN STARE KOPIE"):
-            self.assertEqual(retention.delete(self.root, 5, None), 2)
+            self.assertEqual(retention.delete(mock.Mock(), self.root, 5, None), 2)
 
 
 class StateTest(Temp):

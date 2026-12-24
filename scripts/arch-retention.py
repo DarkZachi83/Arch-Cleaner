@@ -1,5 +1,8 @@
 #!/usr/bin/python -I
-"""Arch Cleaner: conservative retention of paired Timeshift/ESP backups.
+"""Arch Cleaner: conservative retention of paired snapshots and /boot backups.
+
+Snapshots come from Timeshift (Btrfs or rsync) or Snapper. Without either, the
+/boot backups alone are listed, so that they don't pile up forever.
 
 Default: report only. --json: the same as data for the UI.
 --apply: delete all pairs beyond --keep. --delete SNAP...: delete chosen pairs.
@@ -15,46 +18,86 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from typing import NamedTuple
 
 sys.path.append("/usr/local/lib/arch-cleaner")
-try:
-    from arch_cleaner.i18n import LANGUAGES, language, tr, use
-except ImportError:  # skrypt dziala tez sam, wtedy po polsku
-    LANGUAGES = ("pl",)
+from arch_cleaner import config  # noqa: E402
+from arch_cleaner.i18n import LANGUAGES, language, tr, use  # noqa: E402
 
-    def language():
-        return "pl"
-
-    def use(lang):
-        pass
-
-    def tr(text, *args):
-        return text.format(*args) if args else text
-
-BACKUP_DIR = Path('/mnt/dane/Skrypty/arch-maintenance-backups/boot')
-BASELINE = '2026-03-08_20-48-49'
 MIN_KEEP = 2  # tylu najnowszych poprawnych par nie da sie usunac zadnym trybem
 CONFIRM = "USUN STARE KOPIE"  # po angielsku tr(CONFIRM)
-ANY_SNAP_RE = re.compile(r'^\s*\d+\s*>?\s*(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})(?:\s+(.*?))?\s*$')
-SNAP_RE = re.compile(r'^\s*\d+\s*>?\s*(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})\s+([OBHDWM]+)\s+(.*?)\s*$')
-COMMENT_RE = re.compile(r'^Przed aktualizacja pacman (\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}); boot: (boot-\1\.tar\.gz)$')
-ARCHIVE_RE = re.compile(r'^boot-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.tar\.gz$')
+STAMP = r'\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}'
+TIMESHIFT_RE = re.compile(rf'^\s*\d+\s*>?\s*({STAMP})(?:\s+(.*?))?\s*$')
+COMMENT_RE = re.compile(rf'^Przed aktualizacja pacman ({STAMP}); boot: (boot-\1\.tar\.gz)$')
+ARCHIVE_RE = re.compile(rf'^boot-({STAMP})\.tar\.gz$')
 
 
-def parse_snapshots(output: str):
-    """Only exact snapshots tagged O and created by our maintenance script."""
-    pairs = []
-    for line in output.splitlines():
-        match = SNAP_RE.match(line)
-        if not match:
-            continue
-        snap, tags, description = match.groups()
-        if snap == BASELINE or tags != 'O':
-            continue
-        comment = COMMENT_RE.fullmatch(description)
-        if comment:
-            pairs.append((snap, comment.group(2)))
-    return pairs
+class Snapshot(NamedTuple):
+    name: str
+    text: str           # opis dla czlowieka
+    archive: str = ''   # nazwa kopii /boot; pusta = migawka nie jest nasza
+
+
+class Timeshift:
+    """Btrfs i rsync maja to samo polecenie i ten sam format listy."""
+
+    def read(self) -> list[Snapshot]:
+        out = subprocess.run(['timeshift', '--list'], capture_output=True, text=True, check=True).stdout
+        found = []
+        for m in map(TIMESHIFT_RE.match, out.splitlines()):
+            if m:
+                tags, _, comment = (m[2] or '').partition(' ')
+                ours = COMMENT_RE.fullmatch(comment.strip()) if tags == 'O' else None
+                found.append(Snapshot(m[1], m[2] or '', ours[2] if ours else ''))
+        return found
+
+    def remove(self, name: str) -> bool:
+        return subprocess.run(['timeshift', '--delete', '--snapshot', name, '--yes']).returncode == 0
+
+
+class Snapper:
+    def __init__(self, name: str) -> None:
+        self.config = name
+
+    def read(self) -> list[Snapshot]:
+        out = subprocess.run(['snapper', '--jsonout', '-c', self.config, 'list', '--disable-used-space'],
+                             capture_output=True, text=True, check=True).stdout
+        found = []
+        for s in json.loads(out)[self.config]:
+            if s['number'] == 0:  # 0 to biezacy system, nie migawka
+                continue
+            text = s.get('description') or ''
+            # Aktywnej lub domyslnej nie ruszamy: z niej moze dzialac system.
+            free = s.get('type') == 'single' and not s.get('cleanup') and not s.get('active') and not s.get('default')
+            ours = COMMENT_RE.fullmatch(text) if free else None
+            found.append(Snapshot(str(s['number']), f"{s.get('date') or ''}  {text}".strip(), ours[2] if ours else ''))
+        return found
+
+    def remove(self, name: str) -> bool:
+        return subprocess.run(['snapper', '-c', self.config, 'delete', name]).returncode == 0
+
+
+class ArchivesOnly:
+    """Bez narzedzia do migawek: sama kopia /boot gra role calej pary."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+
+    def read(self) -> list[Snapshot]:
+        return [Snapshot(m[1], '/boot', m[0]) for m in map(ARCHIVE_RE.fullmatch, names_in(self.folder)) if m]
+
+    def remove(self, name: str) -> bool:
+        return True  # nie ma migawki; archiwum usuwa delete()
+
+
+def names_in(folder: Path) -> list[str]:
+    return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
+
+
+def backend(tool: str, cfg: config.Config):
+    if tool == 'snapper':
+        return Snapper(cfg.snapper_config)
+    return ArchivesOnly(cfg.backup_dir) if tool == 'none' else Timeshift()
 
 
 def checksum_ok(archive: Path):
@@ -76,75 +119,58 @@ def checksum_ok(archive: Path):
         return False
 
 
-def classify(listing: str, folder: Path, keep: int):
-    found = parse_snapshots(listing)
-    valid = []
-    skipped = []
-    for snap, name in found:
-        archive = folder / name
-        if not ARCHIVE_RE.fullmatch(name) or not checksum_ok(archive):
-            skipped.append((snap, name))
-        else:
-            valid.append((snap, name))
-    # Count only valid paired backups; protect newest N, never touch baseline.
-    valid.sort(reverse=True)
+def classify(snaps: list[Snapshot], folder: Path, keep: int, baseline: str = ''):
+    """(zachowane, kandydaci, niespojne) jako pary (migawka, archiwum), od najnowszych."""
+    valid, skipped = [], []
+    for s in snaps:
+        if s.archive and s.name != baseline:
+            (valid if checksum_ok(folder / s.archive) else skipped).append((s.name, s.archive))
+    # Nazwa archiwum to data, wiec porzadkuje tez numery Snappera.
+    valid.sort(key=lambda pair: pair[1], reverse=True)
     return valid[:keep], valid[keep:], skipped
 
 
-def timeshift_list():
-    proc = subprocess.run(['timeshift', '--list'], capture_output=True, text=True, check=True)
-    return proc.stdout
-
-
-def all_snapshots(listing: str):
-    """Every snapshot in the listing: [(name, rest of line)]."""
-    return [(m[1], m[2] or '') for m in map(ANY_SNAP_RE.match, listing.splitlines()) if m]
-
-
-def blocked_reason(listing: str, skipped) -> str:
+def blocked_reason(snaps: list[Snapshot], skipped, baseline: str = '') -> str:
     if skipped:
         return tr("Wykryto niepelne lub niespojne pary (brak archiwum albo zla suma SHA256).")
-    if BASELINE not in [name for name, _ in all_snapshots(listing)]:
-        return tr("Nie znaleziono chronionej migawki bazowej {}.", BASELINE)
+    if baseline and baseline not in [s.name for s in snaps]:
+        return tr("Nie znaleziono chronionej migawki bazowej {}.", baseline)
     return ''
 
 
-def as_data(listing: str, folder: Path, keep: int) -> dict:
-    kept, old, skipped = classify(listing, folder, keep)
-    archives = {snap: name for snap, name in kept + old + skipped}
+def as_data(snaps: list[Snapshot], folder: Path, keep: int, baseline: str = '', tool: str = '') -> dict:
+    kept, old, skipped = classify(snaps, folder, keep, baseline)
     roles = {snap: 'incomplete' for snap, _ in skipped}
     roles.update({snap: 'candidate' for snap, _ in old})
     roles.update({snap: 'kept' for snap, _ in kept})
     roles.update({snap: 'newest' for snap, _ in kept[:MIN_KEEP]})
-    snapshots = []
-    for snap, text in all_snapshots(listing):
-        role = 'baseline' if snap == BASELINE else roles.get(snap, 'other')
-        archive = folder / archives[snap] if snap in archives else None
+    rows = []
+    for s in snaps:
+        role = 'baseline' if baseline and s.name == baseline else roles.get(s.name, 'other')
+        archive = folder / s.archive if s.archive else None
         size = archive.stat().st_size if archive and archive.is_file() else 0
-        snapshots.append({'name': snap, 'text': text, 'role': role, 'archive_bytes': size})
-    paired = set(archives.values())
-    stray = sorted(p.name for p in folder.iterdir() if ARCHIVE_RE.fullmatch(p.name) and p.name not in paired)
-    return {'keep': keep, 'blocked': blocked_reason(listing, skipped), 'snapshots': snapshots, 'stray': stray}
+        rows.append({'name': s.name, 'text': s.text, 'role': role, 'archive_bytes': size})
+    paired = {s.archive for s in snaps}
+    stray = [n for n in names_in(folder) if ARCHIVE_RE.fullmatch(n) and n not in paired]
+    return {'keep': keep, 'tool': tool, 'blocked': blocked_reason(snaps, skipped, baseline), 'snapshots': rows, 'stray': stray}
 
 
-def choose(listing: str, folder: Path, keep: int, names):
+def choose(snaps: list[Snapshot], folder: Path, keep: int, names, baseline: str = ''):
     """Pairs to delete (oldest first). names=None: everything beyond keep. Raises ValueError."""
-    kept, old, skipped = classify(listing, folder, keep if names is None else MIN_KEEP)
-    reason = blocked_reason(listing, skipped)
+    _, old, skipped = classify(snaps, folder, keep if names is None else MIN_KEEP, baseline)
+    reason = blocked_reason(snaps, skipped, baseline)
     if reason:
         raise ValueError(reason)
-    if names is None:
-        return sorted(old)
     allowed = dict(old)
-    wrong = sorted(set(names) - set(allowed))
+    wrong = sorted(set(names or ()) - set(allowed))
     if wrong:
         raise ValueError(tr("Te migawki sa chronione, obce albo nie istnieja: {}", ", ".join(wrong)))
-    return sorted((snap, allowed[snap]) for snap in set(names))
+    return [pair for pair in reversed(old) if names is None or pair[0] in names]
 
 
-def delete(folder: Path, keep: int, names) -> int:
+def delete(source, folder: Path, keep: int, names, baseline: str = '') -> int:
     try:
-        chosen = choose(timeshift_list(), folder, keep, names)
+        chosen = choose(source.read(), folder, keep, names, baseline)
     except ValueError as e:
         print(tr("[STOP] {} Nic nie usunieto.", e), file=sys.stderr)
         return 1
@@ -167,7 +193,7 @@ def delete(folder: Path, keep: int, names) -> int:
         return 2
     # Fail closed if anything changed between preview and consent.
     try:
-        fresh = choose(timeshift_list(), folder, keep, names)
+        fresh = choose(source.read(), folder, keep, names, baseline)
     except ValueError as e:
         print(tr("[STOP] {} Nic nie usunieto.", e), file=sys.stderr)
         return 1
@@ -176,10 +202,10 @@ def delete(folder: Path, keep: int, names) -> int:
         return 1
     for snap, name in chosen:
         archive = folder / name
-        print(tr("[USUWAM] Migawka Timeshift {}...", snap), flush=True)
-        done = subprocess.run(['timeshift', '--delete', '--snapshot', snap, '--yes']).returncode == 0
+        print(tr("[USUWAM] Migawka {}...", snap), flush=True)
+        done = source.remove(snap)
         # Nie ufaj samemu kodowi wyjscia: archiwum znika dopiero, gdy migawki nie ma na liscie.
-        if not done or snap in [n for n, _ in all_snapshots(timeshift_list())]:
+        if not done or (not isinstance(source, ArchivesOnly) and snap in [s.name for s in source.read()]):
             print(tr("[STOP] Nie usunieto migawki {}; archiwum pozostawione.", snap), file=sys.stderr)
             return 1
         try:
@@ -193,10 +219,11 @@ def delete(folder: Path, keep: int, names) -> int:
     return 0
 
 
-def report(listing: str, folder: Path, keep: int) -> int:
-    kept, old, skipped = classify(listing, folder, keep)
+def report(snaps: list[Snapshot], folder: Path, keep: int, baseline: str = '') -> int:
+    kept, old, skipped = classify(snaps, folder, keep, baseline)
     print(tr("=== RETENCJA MIGAWEK I KOPII /boot (tylko podglad) ==="))
-    print(tr("Chroniona migawka bazowa: {}", BASELINE))
+    if baseline:
+        print(tr("Chroniona migawka bazowa: {}", baseline))
     print(tr("Zachowuje {} najnowszych poprawnych par.", keep))
     for snap, name in kept:
         print(tr("[ZACHOWAJ] {} + {}", snap, name))
@@ -204,7 +231,7 @@ def report(listing: str, folder: Path, keep: int) -> int:
         print(tr("[POMIN]    {} + {} (brak archiwum lub niezgodna suma SHA256)", snap, name))
     for snap, name in old:
         print(tr("[KANDYDAT] {} + {}", snap, name))
-    reason = blocked_reason(listing, skipped)
+    reason = blocked_reason(snaps, skipped, baseline)
     if reason:
         print(tr("[STOP] {} Usuwanie jest zablokowane.", reason))
     elif old:
@@ -215,8 +242,8 @@ def report(listing: str, folder: Path, keep: int) -> int:
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=tr("Bezpieczna retencja Timeshift + /boot (domyslnie podglad)"))
-    parser.add_argument('--keep', type=int, default=5, help=tr("Liczba najnowszych par do zachowania (min {})", MIN_KEEP))
+    parser = argparse.ArgumentParser(description=tr("Bezpieczna retencja migawek i kopii /boot (domyslnie podglad)"))
+    parser.add_argument('--keep', type=int, help=tr("Liczba najnowszych par do zachowania (min {})", MIN_KEEP))
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--json', action='store_true', help=tr("Podglad jako dane dla arch-cleaner"))
     mode.add_argument('--apply', action='store_true', help=tr("Usun wszystkie starsze pary po potwierdzeniu"))
@@ -224,23 +251,36 @@ def main(argv=None):
     parser.add_argument('--lang', choices=LANGUAGES, default=language())
     args = parser.parse_args(argv)
     use(args.lang)
-    if not MIN_KEEP <= args.keep <= 100:
+    try:
+        cfg = config.load()
+    except (OSError, ValueError) as e:
+        print(tr("Błąd w ustawieniach: {}", e), file=sys.stderr)
+        return 1
+    folder, keep = cfg.backup_dir, cfg.keep_pairs if args.keep is None else args.keep
+    if not MIN_KEEP <= keep <= 100:
         parser.error(tr("--keep musi byc w zakresie {}..100", MIN_KEEP))
     if os.geteuid() != 0:
         print(tr("Uruchom jako root: sudo arch-retention.py"), file=sys.stderr)
         return 1
-    if not BACKUP_DIR.is_dir() or BACKUP_DIR.is_symlink():
-        print(tr("Niepoprawny katalog archiwow: {}", BACKUP_DIR), file=sys.stderr)
+    if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+        print(tr("Niepoprawny katalog archiwow: {}", folder), file=sys.stderr)
         return 1
+    # Niepodlaczony dysk z kopiami wygladalby jak brak archiwow.
+    lost = [m for m in cfg.required_mounts if not os.path.ismount(m)]
+    if lost:
+        print(tr("Nie podłączono: {}", ", ".join(lost)), file=sys.stderr)
+        return 1
+    tool = config.snapshot_tool(cfg)
+    source = backend(tool, cfg)
     try:
         if args.apply or args.delete:
-            return delete(BACKUP_DIR, args.keep, args.delete)
-        listing = timeshift_list()
+            return delete(source, folder, keep, args.delete, cfg.baseline)
+        snaps = source.read()
         if args.json:
-            print(json.dumps(as_data(listing, BACKUP_DIR, args.keep)))
+            print(json.dumps(as_data(snaps, folder, keep, cfg.baseline, tool)))
             return 0
-        return report(listing, BACKUP_DIR, args.keep)
-    except (OSError, subprocess.CalledProcessError) as e:
+        return report(snaps, folder, keep, cfg.baseline)
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
         print(tr("[STOP] Nie mozna odczytac migawek lub archiwow: {}", e), file=sys.stderr)
         return 1
 

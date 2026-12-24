@@ -337,7 +337,10 @@ class ArchCleaner(App):
         self.show_items(self.items)
         intro = (tr("Usuwana jest migawka razem ze swoją kopią /boot. Zaznaczyłem starsze niż {} najnowszych.", data['keep'])
                  if not data["blocked"] else tr("Usuwanie zablokowane: {}", data['blocked']))
-        self.push_screen(PickScreen(tr("Migawki Timeshift"), intro, snapshot_options(data), False), self.snapshots_chosen)
+        if not data["snapshots"]:
+            self.notify(tr("Nie ma jeszcze żadnych kopii ani migawek."))
+            return
+        self.push_screen(PickScreen(tr("Migawki i kopie /boot"), intro, snapshot_options(data), False), self.snapshots_chosen)
 
     def snapshots_chosen(self, result: tuple[str, list[str]] | None) -> None:
         if result:

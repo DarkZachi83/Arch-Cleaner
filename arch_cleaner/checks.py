@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import config
 from .i18n import language, plural, tr
 
 OK, INFO, WARN, ERROR, UNKNOWN = "ok", "info", "warn", "error", "unknown"
@@ -21,7 +22,6 @@ IMPORTANT = re.compile(
     r"^(linux(-lts|-zen|-hardened)?|linux-firmware.*|systemd|glibc|mkinitcpio"
     r"|pacman|nvidia.*|mesa|btrfs-progs|cryptsetup)$"
 )
-MIN_FREE_MIB = {"/": 5120, "/boot": 64}  # te same progi co w system-update.sh
 
 
 @dataclass
@@ -428,24 +428,39 @@ def removal_plan(names: list[str]) -> tuple[list[str], str]:
 
 def snapshots(root: Path) -> Item:
     """Bez roota nie da sie ich odczytac; prawdziwy wynik zapisuje ekran migawek."""
-    return Item("snapshots", tr("Migawki"), UNKNOWN, tr("naciśnij s, aby sprawdzić"),
-                [tr("Odczyt migawek Timeshift wymaga hasła sudo.")])
+    key, title = "snapshots", tr("Migawki")
+    try:
+        tool = config.snapshot_tool(config.load(), root)
+    except (OSError, ValueError) as exc:
+        return Item(key, title, ERROR, tr("błąd w ustawieniach"), [str(exc)], 1)
+    if tool == "none":
+        return Item(key, title, INFO, tr("brak narzędzia do migawek"),
+                    [tr("Bez migawek nie cofniesz nieudanej aktualizacji jednym poleceniem."), "",
+                     tr("Gdy system jest aktualny, zainstaluj Timeshift: sudo pacman -S timeshift"),
+                     tr("Uruchom go raz i wybierz tryb: Btrfs (system w podwoluminie @) albo rsync."),
+                     tr("Działa też Snapper z konfiguracją „root”."), "",
+                     tr("Klawisz s pokazuje same kopie /boot.")])
+    return Item(key, title, UNKNOWN, tr("naciśnij s, aby sprawdzić"), [tr("Odczyt migawek wymaga hasła sudo.")])
 
 
 def snapshots_item(data: dict) -> Item:
+    key, title = "snapshots", tr("Migawki")
     snaps = data["snapshots"]
     old = [s for s in snaps if s["role"] == "candidate"]
-    total = plural(len(snaps), "migawka", "migawki", "migawek")
+    if data["tool"] == "none":
+        total = plural(len(snaps), "kopia /boot", "kopie /boot", "kopii /boot")
+    else:
+        total = plural(len(snaps), "migawka", "migawki", "migawek")
     details = [f"{s['name']}  {s['text']}" for s in snaps]
     if data["stray"]:
         details += ["", tr("Kopie /boot bez migawki (program ich nie usuwa):"), *data["stray"]]
     if data["blocked"]:
-        return Item("snapshots", tr("Migawki"), WARN, tr("{}, usuwanie zablokowane", total),
+        return Item(key, title, WARN, tr("{}, usuwanie zablokowane", total),
                     [data["blocked"], "", *details], notice=tr("migawki wymagają przeglądu"))
     if not old:
-        return Item("snapshots", tr("Migawki"), OK, tr("{}, nic do usunięcia", total), details)
-    text = plural(len(old), "stara migawka", "stare migawki", "starych migawek")
-    return Item("snapshots", tr("Migawki"), WARN, tr("{}, w tym {}", total, text), details, len(old), text)
+        return Item(key, title, OK, tr("{}, nic do usunięcia", total), details)
+    text = plural(len(old), "stara", "stare", "starych")
+    return Item(key, title, WARN, tr("{}, w tym {}", total, text), details, len(old), tr("migawki: {}", text))
 
 
 def foreign(root: Path) -> Item:
@@ -458,25 +473,43 @@ def foreign(root: Path) -> Item:
     return item
 
 
+def mounted(root: Path) -> list[tuple[str, str]]:
+    """[(urzadzenie, katalog)] zwyklych dyskow, bez systemow wirtualnych i sieciowych."""
+    found = []
+    for line in (root / "proc/self/mounts").read_text().splitlines():
+        source, target, kind = line.split()[:3]
+        if source.startswith("/dev/") and not source.startswith("/dev/loop") and kind not in ("squashfs", "iso9660"):
+            found.append((source, target.replace("\\040", " ")))
+    return found
+
+
 def disk(root: Path) -> Item:
-    details, low = [], []
-    for mount in ("/", "/boot", "/mnt/dane"):
-        path = root / mount.lstrip("/")
-        if mount != "/" and root == Path("/") and not os.path.ismount(path):
+    try:
+        cfg = config.load()
+    except (OSError, ValueError):
+        cfg = config.Config()  # o bledzie mowi pozycja "Migawki"
+    # Podwoluminy Btrfs dziela jedno urzadzenie: pokazujemy je raz, pod pierwsza z tych nazw.
+    limits = {"/": cfg.min_root_free_mib, "/boot": cfg.min_boot_free_mib, "/efi": 5, "/boot/efi": 5, "/home": 1024,
+              **{m: 1024 for m in cfg.required_mounts if m not in ("/", "/boot", "/efi", "/boot/efi")}}
+    devices = {target: source for source, target in mounted(root)}
+    details, low, seen = [], [], set()
+    for mount, limit in limits.items():
+        if mount not in devices or devices[mount] in seen:
             continue
+        seen.add(devices[mount])
         try:
-            st = os.statvfs(path)
+            st = os.statvfs(root / mount.lstrip("/"))
         except OSError:
             continue
         free = st.f_bavail * st.f_frsize / 1024**2
         total = st.f_blocks * st.f_frsize / 1024**2
         details.append(tr("{:<12} {:>10} wolne z {}", mount, size(free), size(total)))
-        if free < MIN_FREE_MIB.get(mount, 1024):
+        if free < limit:
             low.append(mount)
     if low:
-        return Item("disk", tr("Miejsce na dyskach"), ERROR, tr("mało miejsca: {}", ', '.join(low)), details,
-                    len(low), tr("mało miejsca na {}", ', '.join(low)))
-    return Item("disk", tr("Miejsce na dyskach"), OK, tr("wystarczy ({})", plural(len(details), 'dysk', 'dyski', 'dysków')), details)
+        return Item("disk", tr("Miejsce na dyskach"), ERROR, tr("mało miejsca: {}", ", ".join(low)), details,
+                    len(low), tr("mało miejsca na {}", ", ".join(low)))
+    return Item("disk", tr("Miejsce na dyskach"), OK, tr("wystarczy ({})", plural(len(details), "dysk", "dyski", "dysków")), details)
 
 
 def cache(root: Path) -> Item:
@@ -490,7 +523,7 @@ def cache(root: Path) -> Item:
     except OSError as exc:
         return failed("cache", tr("Cache pacmana"), str(exc))
     return Item("cache", tr("Cache pacmana"), INFO, f"{size(total / 1024**2)}, {plural(count, 'pakiet', 'pakiety', 'pakietów')}",
-                [tr("Po udanej aktualizacji zostają dwie ostatnie wersje każdego pakietu.")])
+                [tr("Po udanej aktualizacji zostają ostatnie wersje każdego pakietu (KEEP_PKG_VERSIONS w ustawieniach).")])
 
 
 def size(mib: float) -> str:
