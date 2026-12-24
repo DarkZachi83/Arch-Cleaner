@@ -1,4 +1,4 @@
-"""Okno dla Plasmy i innych pulpitow (PySide6): stan komputera i bezpieczna aktualizacja."""
+"""Okno dla Plasmy i innych pulpitow (PySide6): stan komputera, bezpieczna aktualizacja i punkty powrotu."""
 
 from __future__ import annotations
 
@@ -16,10 +16,11 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import __version__, checks, i18n, simple, state, update
+from . import __version__, checks, i18n, restore, simple, state, update
 from .i18n import tr
 from .icons import IconManager, IconView
 from .theme import HeaderPanel, state_color
+from .restorer import RestoreView
 from .updater import UpdateView, update_in_progress
 
 APP_ID = "arch-cleaner-gui"
@@ -224,6 +225,10 @@ class Window(QMainWindow):
         self.updater.back.connect(lambda: self.pages.setCurrentWidget(self.home))
         self.updater.finished.connect(lambda fresh: self.refresh() if fresh else None)
         self.pages.addWidget(self.updater)
+        self.restorer = RestoreView(self.icons)
+        self.restorer.back.connect(lambda: self.pages.setCurrentWidget(self.home))
+        self.restorer.changed.connect(self.use_items)
+        self.pages.addWidget(self.restorer)
 
     def make_menu(self) -> QMenu:
         menu = QMenu(self)
@@ -296,10 +301,21 @@ class Window(QMainWindow):
                 line.setFrameShadow(QFrame.Sunken)
                 self.rows.addWidget(line)
             row = CardRow(card, self.icons)
-            row.clicked.connect(lambda c: self.open_details(c.keys, c.title))
+            row.clicked.connect(self.open_card)
             self.rows.addWidget(row)
         if self.pages.currentWidget() is self.details:
             self.fill_list()
+
+    def use_items(self, items: list[checks.Item]) -> None:
+        self.items = items
+        self.show_items()
+
+    def open_card(self, card: simple.Card) -> None:
+        if card.icon == "restore_points" and os.path.exists(restore.SCRIPT):
+            self.restorer.open(simple.by_key(self.items).get("snapshots"))
+            self.pages.setCurrentWidget(self.restorer)
+        else:
+            self.open_details(card.keys, card.title)
 
     def open_details(self, keys: tuple[str, ...] | None, title: str) -> None:
         self.keys = keys
@@ -334,7 +350,7 @@ class Window(QMainWindow):
             return
         item = items[row]
         unread = item.key == "snapshots" and item.level == checks.UNKNOWN
-        summary = tr("Ich lista jest na razie w wersji terminalowej.") if unread else item.summary
+        summary = tr("Ich listę wczytasz na ekranie głównym: Punkty powrotu.") if unread else item.summary
         when = time.strftime("%d.%m.%Y %H:%M", time.localtime(item.checked_at))
         # Zwykly tekst, nie HTML: nazwy pakietow i komunikaty programow nie moga niczego sformatowac.
         self.view.setPlainText("\n".join(filter(None, [
@@ -377,7 +393,7 @@ class Window(QMainWindow):
         self.show_items()
 
     def switch_language(self) -> None:
-        if self.busy or self.updater.working:
+        if self.busy or self.updater.working or self.restorer.process is not None:
             self.status.setText(tr("Poczekaj na koniec sprawdzania."))
             return
         i18n.choose("pl" if i18n.language() == "en" else "en")
@@ -407,7 +423,11 @@ class Window(QMainWindow):
             QTimer.singleShot(0, self.show_items)
 
     def closeEvent(self, event) -> None:  # noqa: N802 — nazwa z Qt
-        # Kontrole tylko czytaja, wiec nie trzeba na nie czekac.
+        # Usuwania nie przerywamy: skrypt i tak je dokonczy, a okno pokaze wynik. Kontrole tylko czytaja.
+        if self.restorer.deleting:
+            QMessageBox.information(self, "Arch Cleaner", tr("Trwa usuwanie punktów powrotu. Zamknij okno, gdy się skończy."))
+            event.ignore()
+            return
         event.accept()
 
 

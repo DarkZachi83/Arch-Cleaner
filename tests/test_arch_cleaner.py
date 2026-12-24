@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from arch_cleaner import checks, config, i18n, simple, state, update  # noqa: E402
+from arch_cleaner import checks, config, i18n, restore, simple, state, update  # noqa: E402
 from arch_cleaner.checks import ERROR, INFO, OK, UNKNOWN, WARN, Item  # noqa: E402
 
 i18n.use("pl")  # testy sprawdzaja polskie teksty, takze na angielskim systemie
@@ -287,6 +287,32 @@ class RetentionTest(Temp):
     def test_chosen_pair(self):
         self.assertEqual(self.delete([self.names[2]]), 0)
         self.assertEqual((self.archives(), self.role(self.names[2])), (6, None))
+
+    def window(self, names, archives=None):
+        """Usuwanie z okna: (kod, zdarzenia). Pary sa takie, jak na liscie w oknie."""
+        known = {s.name: s.archive for s in self.source.read()}
+        pairs = [f"{n}+{(archives or known).get(n, '')}" for n in names]
+        events = []
+        code = retention.window_delete(self.source, self.root, 5, pairs, self.base, "x", lambda event, **d: events.append((event, d)))
+        return code, events
+
+    def test_window_deletes_chosen_pairs(self):
+        code, events = self.window(self.names[:2])
+        self.assertEqual((code, self.archives()), (0, 5))
+        self.assertEqual([(d["number"], d["total"]) for e, d in events if e == "removing"], [(1, 2), (2, 2)])
+        self.assertEqual(events[-1][0], "list")
+        self.assertNotIn(self.names[0], [s["name"] for s in events[-1][1]["data"]["snapshots"]])
+
+    def test_window_refuses_what_terminal_refuses(self):
+        for name in (self.names[5], self.names[6], self.base or "0", "brak", "--all"):
+            code, events = self.window([self.names[0], name])
+            self.assertEqual((code, events[0][0], self.archives()), (1, "error", 7), name)
+        self.put("boot-2026-05-04_10-00-00.tar.gz", "zepsute")
+        self.assertEqual((self.window(self.names[:1])[0], self.archives()), (1, 7))
+
+    def test_window_refuses_changed_pair(self):
+        code, events = self.window(self.names[:1], {self.names[0]: "boot-2026-05-02_10-00-00.tar.gz"})
+        self.assertEqual((code, events[0][0], self.archives()), (1, "error", 7))
 
     def test_refuses_newest_and_unknown(self):
         for name in (self.names[5], self.names[6], "--all", "0"):
@@ -582,7 +608,7 @@ class LanguageTest(Temp):
     FILES = [Path(__file__).resolve().parent.parent / p for p in (
         "arch_cleaner/checks.py", "arch_cleaner/state.py", "arch_cleaner/app.py", "arch_cleaner/__main__.py",
         "arch_cleaner/simple.py", "arch_cleaner/gui.py", "arch_cleaner/update.py", "arch_cleaner/updater.py",
-        "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
+        "arch_cleaner/restore.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
 
     def setUp(self):
         super().setUp()
@@ -799,6 +825,78 @@ class GuiTest(Temp):
         self.assertEqual(w.list.count(), 3)
         w.list.setCurrentRow(1)
         self.assertNotIn("naciśnij", w.view.toPlainText())
+
+    def open_restore(self, answer=None, code=0):
+        data = {"keep": 5, "tool": "timeshift-btrfs", "blocked": "", "stray": [], "snapshots": [
+            {"name": f"2026-05-0{n}_10-00-09", "text": "O", "role": role, "archive": f"boot-2026-05-0{n}_10-00-00.tar.gz", "archive_bytes": 1}
+            for n, role in enumerate(("baseline", "candidate", "kept", "newest", "newest"), 1)]}
+        self.put("lista", json.dumps(answer or data))
+        p = mock.patch.object(restore, "SCRIPT", str(self.root / "lista"))
+        p.start()
+        self.addCleanup(p.stop)
+        card = next(c for c in simple.cards(self.window.items) if c.icon == "restore_points")
+        self.window.open_card(card)
+        view = self.window.restorer
+        self.assertIs(self.window.pages.currentWidget(), view)
+        with mock.patch.object(restore, "read_command", lambda: ["sh", "-c", f"cat {self.root / 'lista'}; exit {code}"]):
+            view.main_button.click()
+            self.wait_restore()
+        return view, data
+
+    def wait_restore(self):
+        end = time.time() + 5
+        while self.window.restorer.process is not None and time.time() < end:
+            self.app.processEvents()
+        self.assertIsNone(self.window.restorer.process)
+
+    def test_restore_list_marks_only_old(self):
+        view, _ = self.open_restore()
+        self.assertEqual([p.name[8:10] for p in view.points], ["05", "04", "03", "02", "01"])
+        self.assertEqual([p.free for p in view.points], [False, False, True, True, False])
+        self.assertEqual([p.name[8:10] for p in view.chosen()], ["02"])
+        self.assertEqual(view.main_button.text(), "Usuń zaznaczone (1)")
+        self.assertIn("02.05.2026  10:00", view.list.item(3).text())
+        self.assertEqual(restore.delete_command(view.chosen())[-2:], ["--window-delete", "2026-05-02_10-00-09+boot-2026-05-02_10-00-00.tar.gz"])
+        view.list.item(3).setCheckState(gui.Qt.Unchecked)
+        self.assertFalse(view.main_button.isEnabled())
+
+    def test_restore_needs_agreement(self):
+        view, _ = self.open_restore()
+        with mock.patch.object(view, "agreed", lambda chosen: False), mock.patch.object(view, "run") as run:
+            view.main_button.click()
+            run.assert_not_called()
+
+    def test_restore_deletes(self):
+        view, data = self.open_restore()
+        data["snapshots"].pop(1)
+        self.put("po", '{"event":"removing","number":1,"total":1,"name":"x"}\n' + json.dumps({"event": "list", "data": data}) + "\n")
+        with mock.patch.object(view, "agreed", lambda chosen: True), \
+             mock.patch.object(restore, "delete_command", lambda chosen: ["sh", "-c", f"cat {self.root / 'po'}"]):
+            view.main_button.click()
+            with mock.patch.object(gui.QMessageBox, "information") as said:
+                self.assertFalse(self.window.close())  # w trakcie usuwania okno zostaje
+                said.assert_called_once()
+            self.wait_restore()
+        self.assertEqual((view.result.text(), len(view.points)), ("Usunięto: 1. Zostało: 4.", 4))
+        self.assertEqual(simple.by_key(self.window.items)["snapshots"].summary, "4 migawki, nic do usunięcia")
+
+    def test_restore_problems(self):
+        view, _ = self.open_restore(code=126)
+        self.assertEqual((view.result.text(), view.loaded), ("Anulowano. Nic się nie zmieniło.", False))
+        view, _ = self.open_restore()
+        for script, loaded, text in (("exit 126", True, "Anulowano"), ("echo ala >&2; exit 9", False, "ala")):
+            with mock.patch.object(view, "agreed", lambda chosen: True), \
+                 mock.patch.object(restore, "delete_command", lambda chosen: ["sh", "-c", script]):
+                view.main_button.click()
+                self.wait_restore()
+            self.assertIn(text, view.result.text())
+            self.assertIs(view.loaded, loaded)
+
+    def test_blocked_list_has_nothing_to_mark(self):
+        view, data = self.open_restore()
+        data["blocked"] = "powod"
+        view.show_data(data)
+        self.assertEqual(([p.free for p in view.points], view.chosen()), ([False] * 5, []))
 
     def test_language(self):
         self.window.switch_language()

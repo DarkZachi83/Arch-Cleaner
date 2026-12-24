@@ -7,15 +7,19 @@ Snapshots come from Timeshift (Btrfs or rsync) or Snapper. Without either, the
 Default: report only. --json: the same as data for the UI.
 --apply: delete all pairs beyond --keep. --delete SNAP...: delete chosen pairs.
 Both delete modes ask for typed confirmation and share the same safety rules.
+--window-delete SNAP+ARCHIVE...: the same for the graphical window, which has already
+shown these exact pairs and asked. Progress goes to stdout as JSON lines.
 """
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 from typing import NamedTuple
@@ -26,6 +30,8 @@ from arch_cleaner.i18n import LANGUAGES, language, tr, use  # noqa: E402
 
 MIN_KEEP = 2  # tylu najnowszych poprawnych par nie da sie usunac zadnym trybem
 CONFIRM = "USUN STARE KOPIE"  # po angielsku tr(CONFIRM)
+LOCK = Path('/run/arch-maintenance.lock')  # ten sam, ktory trzyma aktualizacja
+LOG = Path('/var/log/arch-maintenance/retention.log')
 STAMP = r'\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}'
 TIMESHIFT_RE = re.compile(rf'^\s*\d+\s*>?\s*({STAMP})(?:\s+(.*?))?\s*$')
 COMMENT_RE = re.compile(rf'^Przed aktualizacja pacman ({STAMP}); boot: (boot-\1\.tar\.gz)$')
@@ -132,7 +138,7 @@ def classify(snaps: list[Snapshot], folder: Path, keep: int, baseline: str = '')
 
 def blocked_reason(snaps: list[Snapshot], skipped, baseline: str = '') -> str:
     if skipped:
-        return tr("Wykryto niepelne lub niespojne pary (brak archiwum albo zla suma SHA256).")
+        return tr("Niektóre migawki mają brakującą lub uszkodzoną kopię /boot.")
     if baseline and baseline not in [s.name for s in snaps]:
         return tr("Nie znaleziono chronionej migawki bazowej {}.", baseline)
     return ''
@@ -149,7 +155,7 @@ def as_data(snaps: list[Snapshot], folder: Path, keep: int, baseline: str = '', 
         role = 'baseline' if baseline and s.name == baseline else roles.get(s.name, 'other')
         archive = folder / s.archive if s.archive else None
         size = archive.stat().st_size if archive and archive.is_file() else 0
-        rows.append({'name': s.name, 'text': s.text, 'role': role, 'archive_bytes': size})
+        rows.append({'name': s.name, 'text': s.text, 'role': role, 'archive': s.archive, 'archive_bytes': size})
     paired = {s.archive for s in snaps}
     stray = [n for n in names_in(folder) if ARCHIVE_RE.fullmatch(n) and n not in paired]
     return {'keep': keep, 'tool': tool, 'blocked': blocked_reason(snaps, skipped, baseline), 'snapshots': rows, 'stray': stray}
@@ -164,7 +170,7 @@ def choose(snaps: list[Snapshot], folder: Path, keep: int, names, baseline: str 
     allowed = dict(old)
     wrong = sorted(set(names or ()) - set(allowed))
     if wrong:
-        raise ValueError(tr("Te migawki sa chronione, obce albo nie istnieja: {}", ", ".join(wrong)))
+        raise ValueError(tr("Te migawki są chronione, obce albo nie istnieją: {}", ", ".join(wrong)))
     return [pair for pair in reversed(old) if names is None or pair[0] in names]
 
 
@@ -172,7 +178,7 @@ def delete(source, folder: Path, keep: int, names, baseline: str = '') -> int:
     try:
         chosen = choose(source.read(), folder, keep, names, baseline)
     except ValueError as e:
-        print(tr("[STOP] {} Nic nie usunieto.", e), file=sys.stderr)
+        print(tr("[STOP] {} Nic nie usunięto.", e), file=sys.stderr)
         return 1
     if not chosen:
         print(tr("[OK] Nic do usuniecia."))
@@ -195,28 +201,82 @@ def delete(source, folder: Path, keep: int, names, baseline: str = '') -> int:
     try:
         fresh = choose(source.read(), folder, keep, names, baseline)
     except ValueError as e:
-        print(tr("[STOP] {} Nic nie usunieto.", e), file=sys.stderr)
+        print(tr("[STOP] {} Nic nie usunięto.", e), file=sys.stderr)
         return 1
     if fresh != chosen:
         print(tr("[STOP] Lista kandydatow zmienila sie; powtorz podglad."), file=sys.stderr)
         return 1
-    for snap, name in chosen:
+    return remove_pairs(source, folder, chosen, lambda text, bad=False: print(text, file=sys.stderr if bad else sys.stdout, flush=True))
+
+
+def remove_pairs(source, folder: Path, chosen, tell, step=lambda number, snap: None) -> int:
+    """Wspolne dla terminala i okna: najpierw migawka, jej archiwum dopiero gdy naprawde zniknela."""
+    for number, (snap, name) in enumerate(chosen, 1):
         archive = folder / name
-        print(tr("[USUWAM] Migawka {}...", snap), flush=True)
+        step(number, snap)
+        tell(tr("[USUWAM] Migawka {}...", snap))
         done = source.remove(snap)
         # Nie ufaj samemu kodowi wyjscia: archiwum znika dopiero, gdy migawki nie ma na liscie.
         if not done or (not isinstance(source, ArchivesOnly) and snap in [s.name for s in source.read()]):
-            print(tr("[STOP] Nie usunieto migawki {}; archiwum pozostawione.", snap), file=sys.stderr)
+            tell(tr("[STOP] Nie usunięto migawki {}; jej kopia /boot została.", snap), True)
             return 1
         try:
             archive.unlink()
             Path(str(archive) + '.sha256').unlink()
         except OSError as e:
-            print(tr("[UWAGA] Migawka usunieta, archiwum wymaga recznego przegladu: {}", e), file=sys.stderr)
+            tell(tr("[UWAGA] Migawka usunięta, ale jej kopia /boot wymaga ręcznego przeglądu: {}", e), True)
             return 1
-        print(tr("[OK] Usunieto pare {} + {}", snap, name))
-    print(tr("[OK] Retencja zakonczona."))
+        tell(tr("[OK] Usunieto pare {} + {}", snap, name))
+    tell(tr("[OK] Retencja zakonczona."))
     return 0
+
+
+def window_delete(source, folder: Path, keep: int, pairs, baseline: str, tool: str, emit) -> int:
+    """Zgode zebralo okno, pokazujac dokladnie te pary. Kazda roznica wobec tego, co widzial czlowiek, przerywa."""
+    def tell(text: str, bad: bool = False) -> None:
+        print(text, flush=True)  # trafia do logu
+        emit('error' if bad else 'line', text=text)
+
+    wanted = {snap: archive for snap, _, archive in (p.partition('+') for p in pairs)}
+    try:
+        chosen = choose(source.read(), folder, keep, list(wanted), baseline)
+        if dict(chosen) != wanted:
+            raise ValueError(tr("Lista zmieniła się od czasu jej wyświetlenia."))
+    except ValueError as e:
+        tell(tr("[STOP] {} Nic nie usunięto.", e), True)
+        return 1
+    code = remove_pairs(source, folder, chosen, tell, lambda number, snap: emit('removing', number=number, total=len(chosen), name=snap))
+    emit('list', data=as_data(source.read(), folder, keep, baseline, tool))
+    return code
+
+
+def for_window(source, folder: Path, keep: int, pairs, baseline: str, tool: str) -> int:
+    """Raz rozpoczete usuwanie konczy sie, nawet gdy okno zniknie: wyjscie idzie do logu, sygnaly sa pomijane."""
+    for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(number, signal.SIG_IGN)
+    pipe = os.dup(1)
+
+    def emit(event: str, **data) -> None:
+        try:
+            os.write(pipe, (json.dumps({'event': event, **data}) + '\n').encode())
+        except OSError:
+            pass  # nikt juz nie slucha; praca ma sie dokonczyc
+
+    LOG.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with LOG.open('a') as log, LOCK.open('a') as lock:
+        os.dup2(log.fileno(), 1)
+        os.dup2(log.fileno(), 2)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            emit('error', text=tr("Trwa aktualizacja albo inne usuwanie. Nic nie usunięto."))
+            return 1
+        try:
+            return window_delete(source, folder, keep, pairs, baseline, tool, emit)
+        except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
+            print(e, flush=True)
+            emit('error', text=tr("[STOP] Nie można odczytać migawek lub kopii: {}", e))
+            return 1
 
 
 def report(snaps: list[Snapshot], folder: Path, keep: int, baseline: str = '') -> int:
@@ -248,6 +308,7 @@ def main(argv=None):
     mode.add_argument('--json', action='store_true', help=tr("Podglad jako dane dla arch-cleaner"))
     mode.add_argument('--apply', action='store_true', help=tr("Usun wszystkie starsze pary po potwierdzeniu"))
     mode.add_argument('--delete', nargs='+', metavar='MIGAWKA', help=tr("Usun wskazane pary po potwierdzeniu"))
+    mode.add_argument('--window-delete', nargs='+', metavar='MIGAWKA+ARCHIWUM', help=tr("Usun pary potwierdzone w oknie programu"))
     parser.add_argument('--lang', choices=LANGUAGES, default=language())
     args = parser.parse_args(argv)
     use(args.lang)
@@ -275,13 +336,15 @@ def main(argv=None):
     try:
         if args.apply or args.delete:
             return delete(source, folder, keep, args.delete, cfg.baseline)
+        if args.window_delete:
+            return for_window(source, folder, keep, args.window_delete, cfg.baseline, tool)
         snaps = source.read()
         if args.json:
             print(json.dumps(as_data(snaps, folder, keep, cfg.baseline, tool)))
             return 0
         return report(snaps, folder, keep, cfg.baseline)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
-        print(tr("[STOP] Nie mozna odczytac migawek lub archiwow: {}", e), file=sys.stderr)
+        print(tr("[STOP] Nie można odczytać migawek lub kopii: {}", e), file=sys.stderr)
         return 1
 
 

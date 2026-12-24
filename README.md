@@ -43,12 +43,14 @@ It speaks **English and Polish**: press `l` to switch.
 
 A simple window in plain language: is everything all right with my computer, and what should I do? Start it from the
 app menu or with `arch-cleaner gui`. **Update safely** shows the plan and any new Arch news, asks for your
-consent and password, makes a backup and a restore point, and then installs. Cleaning is in the terminal version.
+consent and password, makes a backup and a restore point, and then installs. Other cleaning is in the terminal version.
 
 - The update runs as a system service: closing the window does not interrupt it, and reopening it shows the progress.
 - The progress covers the whole update and moves only when something is really finished: a step, a download or a package.
   It never goes back, and bubbles show that work is going on.
 - If pacman has an unusual question, such as a package conflict, the update stops before any change.
+- **Restore points** lists the snapshots and deletes the ones you choose, with the same rules as the terminal: the 2 newest,
+  the baseline and other programs' snapshots are protected. You see the exact list and confirm it with your password.
 
 ### Quick start
 
@@ -134,6 +136,7 @@ python -m unittest discover -s tests     # window tests run when python-textual 
 - `arch_cleaner/app.py` – the terminal version (Textual)
 - `arch_cleaner/gui.py`, `simple.py` – the window (PySide6) and its plain-language texts
 - `arch_cleaner/update.py`, `updater.py`, `vial.py` – updating from the window: logic, screens, progress vial
+- `arch_cleaner/restore.py`, `restorer.py` – restore points in the window: logic, screen
 - `arch_cleaner/icons.py`, `theme.py` – the only places that know the icons and colours
 - `arch_cleaner/en.json` – English texts; Polish ones are in the code and serve as keys
 - `scripts/` – the only parts run with `sudo`
@@ -191,12 +194,14 @@ Działa **po polsku i po angielsku**: język zmienisz klawiszem `l`.
 
 Proste okno zwykłym językiem: czy z moim komputerem wszystko w porządku i co mam zrobić? Otworzysz je z menu programów
 albo poleceniem `arch-cleaner gui`. **Zaktualizuj bezpiecznie** pokazuje plan i nowe komunikaty Archa, prosi o zgodę
-i hasło, robi kopię i punkt powrotu, a potem instaluje. Sprzątanie jest w wersji terminalowej.
+i hasło, robi kopię i punkt powrotu, a potem instaluje. Pozostałe porządki są w wersji terminalowej.
 
 - Aktualizacja działa jako usługa systemowa: zamknięcie okna jej nie przerywa, a po ponownym otwarciu widać postęp.
 - Postęp obejmuje całą aktualizację i rośnie tylko, gdy coś naprawdę się skończyło: krok, pobieranie albo pakiet.
   Nigdy się nie cofa, a bąbelki pokazują, że praca trwa.
 - Gdy pacman ma nietypowe pytanie, np. o konflikt pakietów, aktualizacja zatrzymuje się przed zmianami.
+- **Punkty powrotu** pokazują migawki i usuwają wybrane, na zasadach z terminala: 2 najnowsze, bazowa i migawki innych
+  programów są chronione. Widzisz dokładną listę i potwierdzasz ją hasłem.
 
 ### Szybki start
 
@@ -282,6 +287,7 @@ python -m unittest discover -s tests     # testy okna działają, gdy jest pytho
 - `arch_cleaner/app.py` – wersja terminalowa (Textual)
 - `arch_cleaner/gui.py`, `simple.py` – okno (PySide6) i jego teksty zwykłym językiem
 - `arch_cleaner/update.py`, `updater.py`, `vial.py` – aktualizacja z okna: logika, ekrany, fiolka postępu
+- `arch_cleaner/restore.py`, `restorer.py` – punkty powrotu w oknie: logika, ekran
 - `arch_cleaner/icons.py`, `theme.py` – jedyne miejsca, które znają ikony i kolory
 - `arch_cleaner/en.json` – teksty angielskie; polskie są w kodzie i służą za klucze
 - `scripts/` – jedyne części uruchamiane przez `sudo`
