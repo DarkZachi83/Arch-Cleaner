@@ -955,6 +955,7 @@ class GuiTest(Temp):
 
     def test_vial_shows_liquid_at_the_right_level(self):
         vial = self.window.updater.vial
+        vial.bubbles = []  # losowy babelek moglby trafic w badany punkt
         vial.resize(130, 236)
         vial.set_active(False)
         for percent, low, high in ((0, False, False), (50, True, False), (100, True, True)):
