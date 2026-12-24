@@ -404,7 +404,7 @@ create_snapshot() {
 
 upgrade() {
   header '[3/4] Aktualizacja pakietów' '[3/4] Updating packages'
-  note 'Teraz mówi pacman. Sprawdź listę i potwierdź; „n” niczego nie zmieni.' 'Pacman speaks now. Check the list and confirm; “n” changes nothing.'
+  (( WINDOW )) || note 'Teraz mówi pacman. Sprawdź listę i potwierdź; „n” niczego nie zmieni.' 'Pacman speaks now. Check the list and confirm; “n” changes nothing.'
   note 'Po rozpoczęciu instalacji nie przerywaj jej i nie wyłączaj komputera.' 'Once the installation starts, do not interrupt it or turn the computer off.'
   local before=0 rc=0 new_log important
   local run=(pacman -Syu)
@@ -481,7 +481,7 @@ needs_terminal() {
 
 # Aktualizacja bez pytan. Postep to liczba pakietow zmienionych z liczby zaplanowanych.
 pacman_for_window() {
-  local list rc=0 total done=0 line name
+  local list rc=0 total done=0 fetched=0 line name
   emit event stage name download
   LC_ALL=C.UTF-8 pacman -Sy 2>&1 | tee -ia "$LOG_FILE" || return 1
   # Druga proba na wlasciwych bazach: od niej do instalacji nic sie juz nie zmieni.
@@ -491,7 +491,10 @@ pacman_for_window() {
     printf '%s\n' "$line" >> "$LOG_FILE"
     name="${line%...}"; name="${name##* }"
     case "$line" in
-      *' downloading...') name="${line% downloading...}"; emit event download package "${name##* }" ;;
+      *' downloading...')
+        name="${line% downloading...}"
+        if (( fetched < total )); then fetched=$((fetched + 1)); fi
+        emit event download package "${name##* }" 'done' "$fetched" total "$total" ;;
       'upgrading '*...|'installing '*...|'reinstalling '*...|'downgrading '*...)
         if (( done < total )); then done=$((done + 1)); fi
         emit event package package "$name" 'done' "$done" total "$total" ;;

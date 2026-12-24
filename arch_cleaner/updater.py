@@ -274,7 +274,7 @@ class UpdateView(QWidget):
         for label in self.steps.values():
             label.show()
         self.vial.show()
-        self.vial.set_progress(None)
+        self.vial.set_progress(0)
         self.vial.set_active(True)
         self.pages.setCurrentWidget(self.work_page)
         self.timer.start()

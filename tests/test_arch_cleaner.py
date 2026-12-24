@@ -395,19 +395,36 @@ class ProgressTest(Temp):
 
     def test_reads_only_real_progress(self):
         reader = update.Reader(self.root / "p")
-        self.assertEqual((reader.read().percent, reader.read().code), (None, None))  # pliku jeszcze nie ma
+        self.assertEqual((reader.read().percent, reader.read().code), (0, None))  # pliku jeszcze nie ma
         self.feed('{"event":"stage","name":"backup"}\n{"event":"line","text":"a \\"b\\""}\nsmieci\n[1]\n{"event":"pack')
         state = reader.read()
-        self.assertEqual((state.stage, state.percent, state.lines), ("backup", None, ['a "b"']))
+        self.assertEqual((state.stage, state.percent, state.lines), ("backup", 5, ['a "b"']))
         self.feed('age","package":"linux","done":3,"total":8}\n')
-        self.assertEqual((reader.read().stage, reader.read().percent), ("install", 25))  # trzeci dopiero sie instaluje
+        self.assertEqual((reader.read().stage, reader.read().percent), ("install", 55))  # 45 + 2/8 z 40: trzeci dopiero sie instaluje
         self.feed('{"event":"stage","name":"hooks"}\n')
-        self.assertIsNone(reader.read().percent)
+        self.assertEqual(reader.read().percent, 85)
         self.feed('{"event":"result","changed":8,"problems":0,"reboot":1,"log":"/x"}\n{"event":"end","code":0}\n')
         state = reader.read()
         self.assertEqual((state.code, state.changed, state.reboot), (0, 8, True))
         self.put("p", '{"event":"stage","name":"prepare"}\n')  # nowy przebieg
         self.assertEqual((reader.read().code, reader.read().stage), (None, "prepare"))
+
+    def test_progress_never_goes_back(self):
+        reader, seen = update.Reader(self.root / "p"), []
+        events = [f'{{"event":"stage","name":"{n}"}}' for n in ("prepare", "backup", "snapshot", "download")]
+        events += [f'{{"event":"download","package":"x","done":{n},"total":4}}' for n in (1, 2, 3, 4, 4)]
+        events += [f'{{"event":"package","package":"x","done":{n},"total":4}}' for n in (1, 2, 3, 4)]
+        events += [f'{{"event":"stage","name":"{n}"}}' for n in ("hooks", "checks")] + ['{"event":"end","code":0}']
+        for event in events:
+            self.feed(event + "\n")
+            seen.append(reader.read().percent)
+        self.assertEqual(seen, sorted(seen))
+        self.assertEqual((seen[0], seen[3], seen[-1]), (0, 15, 100))
+        self.assertGreater(len(set(seen)), 10)
+
+    def test_failed_update_does_not_reach_100(self):
+        self.feed('{"event":"stage","name":"checks"}\n{"event":"end","code":3}\n')
+        self.assertEqual(update.Reader(self.root / "p").read().percent, 90)
 
     def test_verdicts(self):
         def title(**kw):
@@ -824,7 +841,7 @@ class GuiTest(Temp):
         view = self.window.updater
         self.put("progress.jsonl", '{"event":"package","package":"linux","done":2,"total":4}\n')
         view.watch()
-        self.assertEqual((view.vial.percent, view.work_text.text()), (25, "Instaluję: linux (2 z 4)"))
+        self.assertEqual((view.vial.percent, view.work_text.text()), (55, "Instaluję: linux (2 z 4)"))
         self.assertTrue(view.working)
         self.put("progress.jsonl", '{"event":"package","package":"linux","done":2,"total":4}\n{"event":"result","changed":4,"problems":0,"reboot":1,"log":""}\n{"event":"end","code":0}\n')
         view.poll()

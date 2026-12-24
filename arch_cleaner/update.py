@@ -82,7 +82,7 @@ def fetch_news(items: list[checks.Item]) -> list[tuple[str, str]] | None:
 class Progress:
     stage: str = "prepare"
     text: str = ""                    # co dzieje sie w tej chwili
-    percent: int | None = None        # None = nie da sie zmierzyc; nigdy nie zgadujemy
+    percent: int = 0                  # czesc calego planu; rosnie tylko, gdy cos naprawde sie skonczylo
     lines: list[str] = field(default_factory=list)
     code: int | None = None           # None = jeszcze trwa
     changed: int = 0
@@ -90,6 +90,11 @@ class Progress:
     reboot: bool = False
     log: str = ""
     seen: set[str] = field(default_factory=set)  # etapy, ktore naprawde sie odbyly
+
+
+# Jaka czesc calej aktualizacji jest gotowa na poczatku kazdego etapu. To podzial planu, nie czasu:
+# w obrebie pobierania i instalacji liczy sie prawdziwa liczba pakietow, a poza nimi fiolka czeka.
+MILESTONES = {"prepare": 0, "backup": 5, "snapshot": 10, "download": 15, "install": 45, "hooks": 85, "checks": 90}
 
 
 def describe(stage: str) -> str:
@@ -135,7 +140,7 @@ class Reader:
         if kind == "line":
             s.lines.append(str(e["text"]))
         elif kind == "stage":
-            s.percent = None
+            self.reach(MILESTONES.get(e["name"], 0))
             if e["name"] == "download":
                 s.stage, s.text = "install", tr("Pobieram aktualizacje...")
             elif e["name"] == "hooks":
@@ -143,17 +148,30 @@ class Reader:
             else:
                 s.stage, s.text = str(e["name"]), describe(str(e["name"])) + "..."
         elif kind == "download":
-            s.stage, s.text, s.percent = "install", tr("Pobieram: {}", e["package"]), None
+            s.stage, s.text = "install", tr("Pobieram: {}", e["package"])
+            self.reach(self.part("download", "install", int(e["done"]), int(e["total"])))
         elif kind == "package":
             done, total = int(e["done"]), int(e["total"])
             s.stage = "install"
             s.text = tr("Instaluję: {} ({} z {})", e["package"], done, total)
-            # Zdarzenie przychodzi na poczatku pakietu, wiec ten jeszcze nie jest gotowy.
-            s.percent = round(100 * (done - 1) / total) if total > 0 else None
+            s.lines.append(f"      {s.text}")
+            self.reach(self.part("install", "hooks", done, total))
         elif kind == "result":
             s.changed, s.problems, s.reboot, s.log = int(e["changed"]), int(e["problems"]), bool(e["reboot"]), str(e["log"])
         elif kind == "end":
-            s.code, s.percent = int(e["code"]), None
+            s.code = int(e["code"])
+            if s.code == 0:
+                self.reach(100)
+
+    def reach(self, percent: int) -> None:
+        """Postep nigdy sie nie cofa."""
+        self.state.percent = max(self.state.percent, percent)
+
+    @staticmethod
+    def part(start: str, end: str, current: int, total: int) -> int:
+        """Zdarzenie przychodzi na poczatku pakietu, wiec biezacy nie jest jeszcze gotowy."""
+        a, b = MILESTONES[start], MILESTONES[end]
+        return round(a + (b - a) * (current - 1) / total) if total > 0 else a
 
 
 def verdict(p: Progress) -> tuple[str, str, str]:

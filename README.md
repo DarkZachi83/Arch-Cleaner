@@ -46,7 +46,8 @@ app menu or with `arch-cleaner gui`. **Update safely** shows the plan and any ne
 consent and password, makes a backup and a restore point, and then installs. Cleaning is in the terminal version.
 
 - The update runs as a system service: closing the window does not interrupt it, and reopening it shows the progress.
-- The percentage is the real number of installed packages. When progress can't be measured, there is no percentage.
+- The progress covers the whole update and moves only when something is really finished: a step, a download or a package.
+  It never goes back, and bubbles show that work is going on.
 - If pacman has an unusual question, such as a package conflict, the update stops before any change.
 
 ### Quick start
@@ -193,7 +194,8 @@ albo poleceniem `arch-cleaner gui`. **Zaktualizuj bezpiecznie** pokazuje plan i 
 i hasło, robi kopię i punkt powrotu, a potem instaluje. Sprzątanie jest w wersji terminalowej.
 
 - Aktualizacja działa jako usługa systemowa: zamknięcie okna jej nie przerywa, a po ponownym otwarciu widać postęp.
-- Procenty to prawdziwa liczba zainstalowanych pakietów. Gdy postępu nie da się zmierzyć, procentów nie ma.
+- Postęp obejmuje całą aktualizację i rośnie tylko, gdy coś naprawdę się skończyło: krok, pobieranie albo pakiet.
+  Nigdy się nie cofa, a bąbelki pokazują, że praca trwa.
 - Gdy pacman ma nietypowe pytanie, np. o konflikt pakietów, aktualizacja zatrzymuje się przed zmianami.
 
 ### Szybki start
