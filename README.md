@@ -1,7 +1,9 @@
+[![Arch Cleaner – Archibald, mag, sprząta wieżę mopem / Archibald the wizard mops his tower](docs/img/banner.jpg)](docs/img/banner.jpg)
+
 # Arch Cleaner
 
-**Arch Linux care in one terminal window** – safe updates, old snapshots, orphaned packages and `.pacnew` files.
-*Opieka nad Arch Linuksem w jednym oknie terminala – bezpieczne aktualizacje, stare migawki, osierocone pakiety i pliki `.pacnew`.*
+**Arch Linux care in one place, in a window or in the terminal** – safe updates, old snapshots, orphaned packages and `.pacnew` files.
+*Opieka nad Arch Linuksem w jednym miejscu, w oknie albo w terminalu – bezpieczne aktualizacje, stare migawki, osierocone pakiety i pliki `.pacnew`.*
 
 **[English](#english) · [Polski](#polski)**
 
