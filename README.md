@@ -76,6 +76,9 @@ consent and password, makes a backup and a restore point, and then installs. AUR
 
 - **Network drives** are grouped by server, each share with its own free space bar. Shares that are not connected are grey and
   marked "Unavailable". The program never mounts anything, and a server that does not answer cannot freeze the window.
+- **Services** lists failed services and, separately, desktop apps that ended with an error. **Clear failed states** removes only
+  the recorded errors of those apps, after you confirm the exact list. It runs as you, without administrator privileges. It does not
+  fix or restart anything, and never touches system services. The result is checked again and noted in `~/.cache/arch-cleaner/services.log`.
 
 - **Computer health** shows the kernel, drivers, services, settings files and disks, each with its state in words and an icon.
 
@@ -171,6 +174,7 @@ python -m unittest discover -s tests     # window tests run when python-textual 
 - `arch_cleaner/health.py`, `usage.py`, `versions.py` – categories with details ("Computer health", "Free up space", "Updates"),
   disk bars and version tables; they only show results
 - `arch_cleaner/facts.py` – groups, states and tables of the advanced mode
+- `arch_cleaner/services.py` – desktop apps that ended with an error: recognising them and clearing their states
 - `arch_cleaner/icons.py`, `theme.py` – the only places that know the icons and colours
 - `arch_cleaner/aur.py` – the AUR update in a terminal (`arch-cleaner aur`)
 - `arch_cleaner/table.py` – the table with checkboxes, shared by restore points and packages
@@ -265,6 +269,9 @@ i hasło, robi kopię i punkt powrotu, a potem instaluje. AUR, Flatpak i pliki `
 
 - **Dyski sieciowe** są pogrupowane według serwerów, a każdy udział ma własny pasek wolnego miejsca. Niepodłączone są szare
   i mają napis „Niedostępny”. Program niczego nie montuje, a serwer, który nie odpowiada, nie zawiesi okna.
+- **Usługi** pokazują usługi z awarią i osobno aplikacje z pulpitu zakończone błędem. **Wyczyść statusy** usuwa tylko zapisane błędy
+  tych aplikacji, po potwierdzeniu dokładnej listy. Działa jako Ty, bez uprawnień administratora. Niczego nie naprawia
+  ani nie uruchamia i nie rusza usług systemowych. Wynik jest sprawdzany ponownie i zapisywany w `~/.cache/arch-cleaner/services.log`.
 
 - **Zdrowie komputera** pokazuje kernel, sterowniki, usługi, pliki z ustawieniami i dyski, każde ze stanem opisanym słowami i ikoną.
 
@@ -360,6 +367,7 @@ python -m unittest discover -s tests     # testy okna działają, gdy jest pytho
 - `arch_cleaner/health.py`, `usage.py`, `versions.py` – kategorie ze szczegółami („Zdrowie komputera”, „Zwolnij miejsce”,
   „Aktualizacje”), paski dysków i tabele wersji; tylko pokazują wyniki
 - `arch_cleaner/facts.py` – grupy, stany i tabele trybu zaawansowanego
+- `arch_cleaner/services.py` – aplikacje z pulpitu zakończone błędem: rozpoznawanie i czyszczenie ich statusów
 - `arch_cleaner/icons.py`, `theme.py` – jedyne miejsca, które znają ikony i kolory
 - `arch_cleaner/aur.py` – aktualizacja AUR w terminalu (`arch-cleaner aur`)
 - `arch_cleaner/table.py` – tabela z kratkami, wspólna dla punktów powrotu i pakietów

@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import simple, versions
+from . import services, simple, versions
 from .checks import INFO, OK, UNKNOWN, Item
 from .i18n import tr
 from .versions import Block, Table
@@ -16,7 +16,7 @@ STAMP = r"\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d"
 
 # Wiersz, ktory nie pasuje w calosci, zostaje zwyklym tekstem. Nic nie moze zniknac z raportu.
 DKMS = re.compile(r"([^/,:\s]+)/([^,:\s]+)(?:, ([^,:]+), ([^,:]+))?: (.+)")
-UNIT = re.compile(r"(\S+\.(?:service|mount|automount|socket|timer|target|path|slice|scope|swap|device))(?: \((.+)\))?")
+UNIT = re.compile(r"(app-\S+\.(?:service|mount|automount|socket|timer|target|path|slice|scope|swap|device))")
 TIMESHIFT = re.compile(rf"({STAMP})  ([OBHDWM](?: [OBHDWM])*)(?:\s+(\S.*))?")
 SNAPPER = re.compile(r"(\d+)  (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)(?:  (.*))?")
 # Opis, ktory nadaje nasz skrypt; sam podaje nazwe kopii, wiec powiazanie nie jest domyslem.
@@ -28,6 +28,13 @@ class Figure:
     """Jedna duza liczba i podpis."""
     value: str
     note: str
+
+
+@dataclass
+class Technical:
+    """Pelne identyfikatory, zwiniete na poczatku."""
+    lines: list[str]
+    hint: str = ""
 
 
 def groups(items: list[Item]) -> list[tuple[str, list[Item]]]:
@@ -76,7 +83,7 @@ def summary(item: Item) -> str:
     return versions.summary(item)
 
 
-def blocks(item: Item) -> list[Block | Figure]:
+def blocks(item: Item) -> list[Block | Figure | Technical]:
     if unread(item):
         return []
     if item.key in simple.UPDATES:
@@ -84,6 +91,8 @@ def blocks(item: Item) -> list[Block | Figure]:
     if item.key == "cache":
         m = re.fullmatch(r"([\d.]+ [KMGT]iB), (.+)", item.summary)
         return ([Figure(m[1], m[2])] if m else []) + _rows(item.details, lambda line: None)
+    if item.key == "services" and item.level != UNKNOWN:
+        return _services(item)
     if item.key == "snapshots":
         return _snapshots(item.details)
     return _rows(item.details, _READERS.get(item.key, lambda line: None))
@@ -123,9 +132,33 @@ def _dkms(line: str) -> Row | None:
 
 def _unit(line: str) -> Row | None:
     m = UNIT.fullmatch(line)
-    if not m:
-        return None
-    return ([tr("Usługa"), tr("Rodzaj")], [m[1], m[2]]) if m[2] else ([tr("Aplikacja")], [m[1]])
+    return ([tr("Aplikacja")], [m[1]]) if m else None
+
+
+def _services(item: Item) -> list[Block | Technical]:
+    """Uslugi systemu, uslugi uzytkownika i aplikacje osobno; kazdy wiersz raportu zostaje na ekranie."""
+    units = {entry[0] for entry in item.apps}
+    kinds = {tr("{} (systemowa)", ""): [], tr("{} (użytkownika)", ""): []}
+    heading, hint = tr("Aplikacje, które zakończyły się błędem:"), tr("Jeśli działają, wyczyść wpisy: systemctl --user reset-failed")
+    rest = []
+    for line in item.details:
+        kind = next((k for k in kinds if line.endswith(k)), None)
+        if kind:
+            kinds[kind].append([line.removesuffix(kind)])
+        elif not (item.apps and (line in units or line in (heading, hint))):
+            rest.append(line)
+    system, user = kinds.values()
+    found: list[Block | Technical] = []
+    if system:
+        found.append(Table(tr("Usługi systemowe z błędem"), [tr("Usługa")], system, whole=True))
+    if user:
+        found.append(Table(tr("Usługi użytkownika z błędem"), [tr("Usługa")], user, whole=True))
+    found += _rows(rest, _unit)
+    if item.apps:
+        rows = [[group.name, str(len(group.units)), tr("Zarejestrowano błąd")] for group in services.groups(item.apps)]
+        found.append(Table(tr("Aplikacje zakończone błędem"), [tr("Aplikacja"), tr("Liczba wpisów"), tr("Stan")], rows, whole=True))
+        found.append(Technical([entry[0] for entry in item.apps], hint if hint in item.details else ""))
+    return found
 
 
 def _file(line: str) -> Row | None:
@@ -136,7 +169,7 @@ def _package(line: str) -> Row | None:
     return ([tr("Pakiet")], [line]) if re.fullmatch(r"[\w@.+-]+", line) else None
 
 
-_READERS = {"dkms": _dkms, "services": _unit, "pacnew": _file, "orphans": _package, "foreign": _package}
+_READERS = {"dkms": _dkms, "pacnew": _file, "orphans": _package, "foreign": _package}
 
 
 def _snapshots(lines: list[str]) -> list[Block]:

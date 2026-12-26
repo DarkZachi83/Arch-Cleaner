@@ -7,10 +7,10 @@ from dataclasses import dataclass
 from typing import Callable
 
 from PySide6.QtCore import QEvent, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter
+from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QTextOption
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyle,
-    QStyledItemDelegate, QStyleOptionViewItem, QTextBrowser, QVBoxLayout, QWidget,
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyle,
+    QStyledItemDelegate, QStyleOptionViewItem, QTextBrowser, QToolButton, QVBoxLayout, QWidget,
 )
 
 from . import checks, facts, simple, versions
@@ -25,6 +25,7 @@ CATEGORY_ICON, STATE_ICON, ROW, HEAD_ICON, GAP = 40, 24, 52, 64, 8
 MASCOT_MIN, MASCOT_MAX = 130, 260  # ponizej minimum rysunek ustepuje miejsca danym
 SMALL_CATEGORY, SMALL_STATE, SMALL_ROW, TITLE_ICON = 26, 18, 32, 28  # zwarta lista trybu zaawansowanego
 LIST_MIN = 150
+ACTION_ICON = 22
 MASCOT_SMALL = 84  # pod tabelami, zeby zmiescil sie takze w oknie domyslnej wielkosci
 STATE_ROLE = Qt.UserRole
 
@@ -103,6 +104,43 @@ class ResultText(QTextBrowser):
         return QSize(200, round(self.document().size().height()) + 2 * self.frameWidth())
 
 
+class Technical(QWidget):
+    """Rozwijane szczegoly: pelne nazwy, ktore da sie zaznaczyc i skopiowac."""
+
+    def __init__(self, block: facts.Technical) -> None:
+        super().__init__()
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(4)
+        self.button = QToolButton()
+        self.button.setText(tr("Szczegóły techniczne"))
+        self.button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.button.setArrowType(Qt.RightArrow)
+        self.button.setCheckable(True)
+        self.button.setAutoRaise(True)
+        self.text = ResultText()
+        self.text.setAccessibleName(tr("Szczegóły techniczne"))
+        self.text.setWordWrapMode(QTextOption.WrapAnywhere)  # dlugie nazwy bez spacji
+        self.text.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)  # przewija sie calosc
+        self.text.setPlainText("\n".join(block.lines))
+        self.text.document().documentLayout().documentSizeChanged.connect(self.fit)
+        self.hint = CategoryView.label(block.hint)
+        column.addWidget(self.button, 0, Qt.AlignLeft)
+        for part in (self.text, self.hint):
+            part.hide()
+            column.addWidget(part)
+        self.button.toggled.connect(self.unfold)
+
+    def fit(self, *_size) -> None:
+        self.text.setFixedHeight(self.text.sizeHint().height())
+
+    def unfold(self, shown: bool) -> None:
+        self.button.setArrowType(Qt.DownArrow if shown else Qt.RightArrow)
+        self.text.setVisible(shown)
+        self.hint.setVisible(shown and bool(self.hint.text()))
+        self.fit()
+
+
 class MascotView(QWidget):
     """Archibald w wolnym miejscu pod szczegolami. Niczego nie wymusza i nie przejmuje fokusu."""
 
@@ -169,7 +207,7 @@ class BlockArea(QScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
 
-    def show_blocks(self, blocks: list[versions.Block | facts.Figure]) -> None:
+    def show_blocks(self, blocks: list[versions.Block | facts.Figure | facts.Technical]) -> None:
         body = QWidget()
         column = QVBoxLayout(body)
         column.setContentsMargins(0, 0, 0, 0)
@@ -180,6 +218,9 @@ class BlockArea(QScrollArea):
                 continue
             if isinstance(block, facts.Figure):
                 column.addWidget(self.figure(block))
+                continue
+            if isinstance(block, facts.Technical):
+                column.addWidget(Technical(block))
                 continue
             if block.title:
                 column.addWidget(CategoryView.label(block.title, bold=True))
@@ -223,6 +264,8 @@ class Action:
     enabled: bool = True
     why: str = ""  # powod wylaczenia, widoczny jako tekst
     tip: str = ""  # gdy powod wynika juz z opisu stanu, wystarczy podpowiedz
+    icon: str = ""
+    note: str = ""  # wynik ostatniego dzialania, widoczny jako tekst
 
 
 class CategoryView(QWidget):
@@ -231,10 +274,12 @@ class CategoryView(QWidget):
 
     def __init__(self, icons: IconManager, name: str, state: Callable[[checks.Item], simple.HealthState] = simple.health_state,
                  icon: Callable[[str], str] = simple.health_icon, bars: bool = False, tables: bool = False,
-                 action: Callable[[checks.Item], Action | None] = lambda item: None, everything: bool = False) -> None:
-        """everything = tryb zaawansowany: wszystkie kategorie w grupach, zwarta lista i kazdy wynik w calosci."""
+                 action: Callable[[checks.Item], Action | None] = lambda item: None, everything: bool = False,
+                 rich: tuple[str, ...] = ()) -> None:
+        """everything = tryb zaawansowany: wszystkie kategorie w grupach, zwarta lista i kazdy wynik w calosci.
+        rich = kategorie, ktore poza trybem zaawansowanym wygladaja tak samo jak w nim."""
         super().__init__()
-        self.everything = everything
+        self.everything, self.rich = everything, rich
         self.icons, self.state_of, self.icon_of, self.bars, self.tables, self.action_of = icons, state, icon, bars, tables, action
         self.items: list[checks.Item | None] = []  # wiersze listy; None = naglowek grupy
         layout = QVBoxLayout(self)
@@ -277,15 +322,18 @@ class CategoryView(QWidget):
         head.addWidget(self.icon, 0, Qt.AlignTop)
         head.addLayout(words, 1)
         column.addLayout(head)
-        line = QHBoxLayout()
-        line.setSpacing(8)
+        self.line = line = QGridLayout()  # stan i przycisk; w ciasnym oknie przycisk schodzi pod stan
+        line.setHorizontalSpacing(8)
+        line.setColumnStretch(1, 1)
         self.state_icon = IconView(icons.icon("state_unknown"), STATE_ICON)
         self.state = self.label(bold=True)
-        line.addWidget(self.state_icon)
-        line.addWidget(self.state, 1)
+        line.addWidget(self.state_icon, 0, 0)
+        line.addWidget(self.state, 0, 1)
         self.button = QPushButton()
         self.button.clicked.connect(lambda: self.acted.emit(self.items[self.list.currentRow()].key))
-        line.addWidget(self.button)
+        line.addWidget(self.button, 0, 2)
+        self.panel = panel
+        panel.installEventFilter(self)
         column.addLayout(line)
         self.why = self.label()
         column.addWidget(self.why)
@@ -391,9 +439,10 @@ class CategoryView(QWidget):
         self.show_action(self.action_of(item))
         when = time.strftime("%d.%m.%Y %H:%M", time.localtime(item.checked_at))
         disks, details = simple.bars(item) if self.bars else ([], item.details)
+        full = self.everything or item.key in self.rich
         explained = (self.tables or self.everything) and versions.why_waiting(item) or simple.explain(item.key)
         self.intro.setText(explained)
-        blocks = facts.blocks(item) if self.everything and not disks else versions.blocks(item) if self.tables else []
+        blocks = facts.blocks(item) if full and not disks else versions.blocks(item) if self.tables else []
         if self.everything and facts.unread(item):
             details = []
         if any(not isinstance(b, str) for b in blocks):
@@ -402,7 +451,7 @@ class CategoryView(QWidget):
             self.blocks.show_blocks(blocks)
         else:
             blocks = []
-        spread = bool(disks or blocks) or self.everything or self.tables and not details  # bez ramki z tekstem
+        spread = bool(disks or blocks) or full or self.tables and not details  # bez ramki z tekstem
         self.blocks.setVisible(bool(blocks))
         self.intro.setVisible(spread)
         self.disks.setVisible(bool(disks))
@@ -416,15 +465,31 @@ class CategoryView(QWidget):
         self.mascot.smallest = MASCOT_SMALL if disks else self.mascot_min
         self.mascot.show_state(state.mascot)
 
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 — nazwa z Qt
+        if watched is self.panel and event.type() == QEvent.Resize:
+            self.place_button()
+        return super().eventFilter(watched, event)
+
+    def place_button(self) -> None:
+        needed = STATE_ICON + self.state.minimumSizeHint().width() + self.button.sizeHint().width() + 2 * GAP
+        room = self.panel.contentsRect().width() - self.panel.layout().contentsMargins().left()
+        row = int(bool(self.rich) and needed > room)  # krotki przycisk AUR miesci sie zawsze obok
+        if self.line.getItemPosition(self.line.indexOf(self.button))[0] != row:
+            self.line.removeWidget(self.button)
+            self.line.addWidget(self.button, *((1, 0, 1, 3, Qt.AlignLeft) if row else (0, 2)))
+
     def show_action(self, action: Action | None) -> None:
         self.button.setVisible(action is not None)
-        self.why.setText(action.why if action else "")
+        self.why.setText("\n".join(filter(None, (action.why, action.note))) if action else "")
         self.why.setVisible(bool(self.why.text()))
         if action:
             self.button.setText(action.text)
+            self.button.setIcon(self.icons.icon(action.icon) if action.icon else QIcon())
+            self.button.setIconSize(QSize(ACTION_ICON, ACTION_ICON))
             self.button.setEnabled(action.enabled)
             self.button.setAccessibleName(action.name)
             self.button.setToolTip(action.why or action.tip)
+            self.place_button()
 
     def refresh_action(self) -> None:
         """Sam przycisk, bez wypelniania widoku od nowa."""

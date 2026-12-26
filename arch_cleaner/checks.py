@@ -36,6 +36,7 @@ class Item:
     checked_at: float = field(default_factory=time.time)
     lang: str = field(default_factory=language)
     hint: str = ""  # ktory klawisz nacisnac; okno graficzne tego nie pokazuje
+    apps: list[list[str]] = field(default_factory=list)  # "Uslugi": [jednostka, identyfikator, nazwa] aplikacji z bledem
 
 
 def run(cmd: list[str], timeout: int = 60) -> tuple[int, str, str]:
@@ -325,6 +326,8 @@ def reachable(host: str, port: int) -> bool:
 
 
 def services(root: Path) -> Item:
+    from .services import describe, groups  # tamten modul korzysta z tego
+
     key, title = "services", tr("Usługi")
     try:
         system, user = failed_units(), failed_units(user=True)
@@ -332,19 +335,20 @@ def services(root: Path) -> Item:
         return failed(key, title, str(exc))
     network = failed_network_mounts(system)
     # app-*: okna uruchomione z pulpitu; ich zamkniecie z bledem to nie awaria uslugi.
-    apps = [u for u in user if u.startswith("app-")]
+    apps = list(dict.fromkeys(u for u in user if u.startswith("app-")))
     found = [tr("{} (systemowa)", u) for u in system if u not in network]
     found += [tr("{} (użytkownika)", u) for u in user if u not in apps]
+    known = describe(root, apps)
     app_lines = [tr("Aplikacje, które zakończyły się błędem:"), *apps, "",
                  tr("Jeśli działają, wyczyść wpisy: systemctl --user reset-failed")] if apps else []
     if found:
         text = plural(len(found), "usługa z awarią", "usługi z awarią", "usług z awarią")
         return Item(key, title, ERROR, text,
                     [*found, "", tr("Szczegóły: systemctl status NAZWA (dla usług użytkownika dodaj --user)"),
-                     *([""] if apps else []), *app_lines], len(found), text)
+                     *([""] if apps else []), *app_lines], len(found), text, apps=known)
     if apps:
-        text = plural(len(apps), "aplikacja", "aplikacje", "aplikacji")
-        return Item(key, title, INFO, tr("działają ({} z błędem)", text), app_lines, len(apps))
+        text = plural(len(groups(known)), "aplikacja", "aplikacje", "aplikacji")
+        return Item(key, title, INFO, tr("działają ({} z błędem)", text), app_lines, len(apps), apps=known)
     return Item(key, title, OK, tr("żadna nie zgłasza awarii"))
 
 

@@ -7,17 +7,18 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow,
-    QMenu, QMessageBox, QPushButton, QScrollArea, QStackedWidget, QToolButton,
+    QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QToolButton,
     QVBoxLayout, QWidget,
 )
 
-from . import __version__, aur, checks, facts, i18n, restore, simple, space, state, theme, update, versions
-from .health import Action, CategoryView
+from . import __version__, aur, checks, facts, i18n, restore, services, simple, space, state, theme, update, versions
+from .health import Action, BlockArea, CategoryView
 from .i18n import tr
 from .icons import IconManager, IconView
 from .switch import ThemeSwitch
@@ -45,6 +46,10 @@ class CheckSignals(QObject):
     step = Signal(int, int)
 
 
+class ResetSignals(QObject):
+    done = Signal(object, str)
+
+
 class CheckTask(QRunnable):
     """Kontrole trwaja kilka sekund, wiec ida poza oknem."""
 
@@ -62,6 +67,20 @@ class CheckTask(QRunnable):
                 self.signals.step.emit(count, len(checks.CHECKS))
 
             self.signals.done.emit(state.save(checks.collect(progress=progress)), "")
+        except Exception as exc:  # noqa: BLE001 — blad ma trafic do okna, a nie zniknac
+            self.signals.done.emit(None, str(exc))
+
+
+class ResetTask(QRunnable):
+    """Czyszczenie statusow poza oknem: ponowna kontrola, polecenie i sprawdzenie wyniku."""
+
+    def __init__(self, units: list[str]) -> None:
+        super().__init__()
+        self.units, self.signals = units, ResetSignals()
+
+    def run(self) -> None:
+        try:
+            self.signals.done.emit(services.reset(self.units, lambda: checks.services(Path("/"))), "")
         except Exception as exc:  # noqa: BLE001 — blad ma trafic do okna, a nie zniknac
             self.signals.done.emit(None, str(exc))
 
@@ -98,6 +117,36 @@ class CardRow(QFrame):
         button.setAccessibleName(f"{tr('Pokaż')}: {card.title}")
         button.clicked.connect(lambda: self.clicked.emit(card))
         row.addWidget(button)
+
+
+class ResetDialog(QDialog):
+    """Zgoda na wyczyszczenie statusow: co dokladnie, i czego to nie robi."""
+
+    def __init__(self, parent: QWidget, entries: list[list[str]]) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Arch Cleaner")
+        layout = QVBoxLayout(self)
+        layout.setSpacing(12)
+        layout.addWidget(CategoryView.label(tr("Zresetować zarejestrowane stany błędów aplikacji użytkownika?"), bold=True))
+        layout.addWidget(CategoryView.label(tr(
+            "Nie rozwiązuje to przyczyny błędu, nie restartuje aplikacji ani nie usuwa dzienników. Resetowane są także liczniki związane "
+            "z uruchamianiem/restartami tych jednostek. Jeżeli aplikacja nadal nie działa prawidłowo, sprawdź przyczynę błędu.")))
+        area = BlockArea()
+        area.show_blocks([tr("Statusy do wyczyszczenia: {}", len(entries)) + "\n"
+                          + "\n".join(f"•  {group.name}: {len(group.units)}" for group in services.groups(entries)),
+                          facts.Technical([entry[0] for entry in entries])])
+        area.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        layout.addWidget(area, 1)
+        buttons = QDialogButtonBox()
+        self.cancel = buttons.addButton(tr("Anuluj"), QDialogButtonBox.RejectRole)
+        self.clear = buttons.addButton(tr("Wyczyść statusy ({})", len(entries)), QDialogButtonBox.AcceptRole)
+        self.cancel.setDefault(True)  # Enter nie moze niczego uruchomic
+        self.clear.setAutoDefault(False)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.setMinimumWidth(480)
+        self.cancel.setFocus()
 
 
 class About(QDialog):
@@ -147,6 +196,9 @@ class Window(QMainWindow):
         self.icons = IconManager()
         self.items: list[checks.Item] = []
         self.busy = False
+        self.clearing = False  # trwa czyszczenie statusow aplikacji
+        self.cleared_note = ""  # jego ostatni wynik
+        self.scan_start = time.time()  # starsze wyniki pochodza z pamieci, a nie z tej sesji
         self.aur_terminal: subprocess.Popen | None = None
         self.aur_timer = QTimer(self)
         self.aur_timer.setInterval(1000)
@@ -251,7 +303,8 @@ class Window(QMainWindow):
         self.menu_button.setMenu(self.make_menu())
         bottom.addWidget(self.menu_button)
         layout.addLayout(bottom)
-        self.health = CategoryView(self.icons, tr("Zdrowie komputera"), bars=True)
+        self.health = CategoryView(self.icons, tr("Zdrowie komputera"), bars=True, action=self.health_action, rich=("services",))
+        self.health.acted.connect(self.clear_states)
         self.space_details = CategoryView(self.icons, tr("Zwolnij miejsce"), simple.space_state, simple.space_icon, bars=True)
         self.updates_details = CategoryView(self.icons, tr("Aktualizacje"), simple.updates_state, simple.updates_icon, tables=True,
                                             action=self.updates_action)
@@ -378,9 +431,10 @@ class Window(QMainWindow):
             self.refresh()
 
     def refresh(self) -> None:
-        if self.busy:
+        if self.busy or self.clearing:
             return
-        self.busy = True
+        self.busy, self.scan_start, self.cleared_note = True, time.time(), ""
+        self.health.refresh_action()
         self.status.setText(tr("Sprawdzam stan systemu..."))
         self.task = CheckTask()  # referencja, zeby sygnaly przezyly do konca
         self.task.signals.done.connect(self.check_done)
@@ -394,13 +448,14 @@ class Window(QMainWindow):
         self.busy = False
         if items is None:
             self.status.setText(tr("Nie udało się sprawdzić stanu: {}", error))
+            self.health.refresh_action()
             return
         self.items = items
         self.status.setText(tr("Sprawdzono: {}", time.strftime("%H:%M")))
         self.show_items()
 
     def switch_language(self) -> None:
-        if self.busy or self.updater.working or self.restorer.process is not None or self.spacer.busy:
+        if self.busy or self.clearing or self.updater.working or self.restorer.process is not None or self.spacer.busy:
             self.status.setText(tr("Poczekaj na koniec sprawdzania."))
             return
         i18n.choose("pl" if i18n.language() == "en" else "en")
@@ -423,6 +478,59 @@ class Window(QMainWindow):
         except OSError as exc:
             QMessageBox.warning(self, "Arch Cleaner", tr("\nNie udało się uruchomić {}: {}", cmd[0], exc).strip())
             return None
+
+    # ---------------------------------------------- statusy bledow aplikacji
+    def health_action(self, item: checks.Item) -> Action | None:
+        """Przycisk tylko przy uslugach. Liczba to jednostki, ktore na pewno sa uruchomieniami aplikacji."""
+        if item.key != "services":
+            return None
+        count = len(services.eligible(item))
+        tip = ""
+        if self.clearing:
+            tip = tr("Trwa czyszczenie statusów...")
+        elif self.busy:
+            tip = tr("Poczekaj na koniec sprawdzania.")
+        elif item.level == checks.UNKNOWN or item.checked_at < self.scan_start:
+            tip = tr("Brak aktualnego odczytu. Naciśnij F5, aby sprawdzić ponownie.")
+        elif not count:
+            tip = tr("Nie ma statusów, które można bezpiecznie wyczyścić. Nic nie zmieniono.") if item.apps else tr("Żadna aplikacja nie ma zapisanego błędu.")
+        elif self.updater.working or self.restorer.process is not None or self.spacer.busy:
+            tip = tr("Poczekaj, aż skończy się inna operacja.")
+        text = tr("Wyczyść statusy ({})", count)
+        return Action(text, text, not tip, icon="free_space", note=tr("Czyszczę statusy...") if self.clearing else self.cleared_note,
+                      tip=tip or tr("Usuwa zapisane statusy błędów. Nie naprawia ani nie uruchamia aplikacji."))
+
+    def clear_states(self, key: str) -> None:
+        item = simple.by_key(self.items).get(key)
+        if key != "services" or item is None or not self.health_action(item).enabled:
+            return
+        units = services.eligible(item)
+        wanted = set(units)
+        if not self.confirm_reset([entry for entry in item.apps if entry[0] in wanted]) or self.busy or self.clearing:
+            return
+        self.clearing, self.cleared_note = True, ""
+        self.health.refresh_action()
+        self.reset_task = ResetTask(units)  # referencja, zeby sygnaly przezyly do konca
+        self.reset_task.signals.done.connect(self.states_cleared)
+        QThreadPool.globalInstance().start(self.reset_task)
+
+    def confirm_reset(self, entries: list[list[str]]) -> bool:
+        return ResetDialog(self, entries).exec() == QDialog.Accepted
+
+    def states_cleared(self, outcome: services.Outcome | None, error: str) -> None:
+        self.clearing = False
+        self.cleared_note = services.message(outcome) if outcome else tr("Nie udało się wyczyścić statusów: {}", error)
+        if outcome is None or outcome.item is None:
+            self.health.refresh_action()
+            return
+        fresh = outcome.item
+        if fresh.level != checks.UNKNOWN:
+            try:
+                state.put(fresh)
+            except OSError:
+                pass  # okno i tak pokaze nowy odczyt
+        # Nieudany odczyt tez pokazujemy: stary wynik udawalby, ze nic sie nie zmienilo.
+        self.use_items([fresh if i.key == "services" else i for i in self.items])
 
     # ------------------------------------------------------------ AUR w terminalu
     def updates_action(self, item: checks.Item) -> Action | None:
@@ -489,6 +597,6 @@ def run() -> int:
     window = Window()
     window.show()
     code = app.exec()
-    if window.busy:
+    if window.busy or window.clearing:
         os._exit(code)  # nie trzymaj procesu przez trwajaca kontrole sieciowa
     return code

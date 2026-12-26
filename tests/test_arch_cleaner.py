@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from arch_cleaner import aur, checks, config, facts, i18n, prefs, restore, simple, space, state, update, versions  # noqa: E402
+from arch_cleaner import aur, checks, config, facts, i18n, prefs, restore, services, simple, space, state, update, versions  # noqa: E402
 from arch_cleaner.checks import ERROR, INFO, OK, UNKNOWN, WARN, Item  # noqa: E402
 
 i18n.use("pl")  # testy sprawdzaja polskie teksty, takze na angielskim systemie
@@ -296,6 +296,128 @@ pacnew = script("arch-pacnew")
 
 
 BASE = "2026-03-08_20-48-49"
+
+
+class ServicesTest(Temp):
+    """Czyszczenie statusow: prawdziwe systemctl nigdy nie jest tu uruchamiane."""
+    D = [f"app-org.kde.dolphin@{n}.service" for n in ("a1b2", "c3d4", "e5f6")]
+
+    def setUp(self):
+        super().setUp()
+        self.system, self.user, self.calls, self.broken, self.after = [], [], [], False, None
+        p = mock.patch.object(checks, "run", self.systemctl)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def systemctl(self, cmd, timeout=60):
+        self.assertEqual(cmd[0], "systemctl")
+        if "reset-failed" in cmd:
+            self.calls.append(cmd)
+            names = cmd[cmd.index("--") + 1:]
+            answer = self.after(names) if self.after else None
+            if answer is None:
+                self.user = [u for u in self.user if u not in names]
+                return 0, "", ""
+            return answer
+        if self.broken:
+            return 1, "", "Failed to connect to bus"
+        return 0, "".join(f"{u} loaded failed failed x\n" for u in (self.user if "--user" in cmd else self.system)), ""
+
+    def read(self):
+        return checks.services(self.root)
+
+    def desktop(self, app, text):
+        self.put(f"usr/share/applications/{app}.desktop", "[Desktop Entry]\n" + text + "\n[Desktop Action x]\nName=Zle\n")
+
+    def test_only_sure_app_instances(self):
+        good = [*self.D, "app-org.kde.kate-1234.scope", "app-gnome-org.gnome.Evince-12345.scope", r"app-moj\x2dprogram@autostart.service", "app-google-chrome@ab12.service"]
+        bad = ["app-backend.service", "app-org.kde.kate.scope", "app-org.kde.slice", "cups.service", "myapp-x@1.service", "app-*@1.service", "app-x@?.service", "app-[a]@1.service",
+               "app-x@1.service --now", "--user", "-a", "", "app-@1.service", "*", "app-x@1.service\n", "APP-x@1.service", "app-x@1.timer", "app-" + "a" * 300 + "@1.service"]
+        self.assertEqual([u for u in good if not services.instance(u)], [])
+        self.assertEqual([u for u in bad if services.instance(u)], [])
+
+    def test_identify(self):
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / "home")}):
+            self.desktop("org.kde.dolphin", "Name=Dolphin\nName[pl]=Delfin")
+            self.desktop("google-chrome", "Name=Google Chrome")
+            self.desktop("program", "Name=Inny")
+            cases = {self.D[0]: ("org.kde.dolphin", "Delfin"), "app-google-chrome@1a.service": ("google-chrome", "Google Chrome"),
+                     r"app-moj\x2dskrypt@autostart.service": ("moj-skrypt", "moj-skrypt"), "app-org.kde.kate-12.scope": ("org.kde.kate", "org.kde.kate"),
+                     "app-gnome-org.gnome.Evince-12345.scope": ("org.gnome.Evince", "org.gnome.Evince"),
+                     "app-cos-nieznanego@1.service": ("", ""), "app-a-b-c-7.scope": ("", ""), "app-backend.service": ("", ""),
+                     r"app-..\x2f..\x2fetc@1.service": (r"../../etc", r"../../etc")}  # nie moze wyjsc poza katalog; to tylko napis
+            for unit, expected in cases.items():
+                self.assertEqual(services.identify(self.root, unit), expected, unit)
+
+    def test_groups_keep_every_unit(self):
+        apps = [[self.D[0], "org.kde.dolphin", "Dolphin"], ["app-x-y@1.service", "", ""], [self.D[1], "org.kde.dolphin", "Dolphin"],
+                ["app-emu@1.service", "emu", "Dolphin"], ["app-x-y@2.service", "", ""]]
+        found = services.groups(apps)
+        self.assertEqual([(g.name, len(g.units)) for g in found], [("Dolphin (org.kde.dolphin)", 2), ("app-x-y@1.service", 1), ("Dolphin (emu)", 1), ("app-x-y@2.service", 1)])
+        self.assertEqual(sorted(u for g in found for u in g.units), sorted(a[0] for a in apps))
+
+    def test_check_keeps_exact_units(self):
+        self.system, self.user = ["cups.service"], [*self.D, self.D[0], "backup.service", "app-backend.service"]
+        item = self.read()
+        self.assertEqual((item.level, item.count), (ERROR, 2))  # aplikacje nie sa awaria uslug, tak jak dotad
+        self.assertEqual([a[0] for a in item.apps], [*self.D, "app-backend.service"])
+        self.assertEqual(services.eligible(item), self.D)
+        self.assertEqual(Item(**json.loads(json.dumps(state.asdict(item)))), item)  # zapis i odczyt stanu
+        self.system, self.user = [], [*self.D, "app-org.kde.kate@1.service"]
+        self.assertEqual((self.read().level, self.read().summary, self.read().count), (INFO, "działają (2 aplikacje z błędem)", 4))  # 3 uruchomienia to nie 3 aplikacje
+        self.broken = True
+        self.assertEqual(services.eligible(self.read()), [])
+        self.assertEqual(services.eligible(None), [])
+
+    def test_reset_exact_command_and_reread(self):
+        self.system, self.user = ["cups.service"], [*self.D, "backup.service", "app-backend.service"]
+        outcome = services.reset([*self.D, self.D[0]], self.read)
+        self.assertEqual(self.calls, [["systemctl", "--user", "reset-failed", "--", *self.D]])
+        self.assertEqual((outcome.kind, outcome.cleared, outcome.left, outcome.new), ("done", self.D, [], []))
+        self.assertEqual((outcome.item.level, outcome.item.count), (ERROR, 2))  # awarie uslug nadal widac
+        self.assertIn("cups.service (systemowa)", outcome.item.details)
+        self.assertIn("Wyczyszczone statusy: 3.", services.message(outcome))
+        self.assertIn("app-org.kde.dolphin@a1b2.service", (state.cache_dir() / "services.log").read_text())
+
+    def test_reset_never_runs_without_sure_names(self):
+        self.user = [*self.D]
+        for names in ([], [""], ["*"], ["app-*@1.service"], ["--all"], [self.D[0], "cups.service"], [self.D[0], "app-backend.service"], [self.D[0], ""]):
+            self.assertEqual(services.reset(names, self.read).kind, "empty", names)
+        self.assertEqual(self.calls, [])
+
+    def test_reset_needs_the_same_list(self):
+        for now in ([*self.D, "app-nowa@1.service"], self.D[:2], []):
+            self.user = now
+            self.assertEqual(services.reset(self.D, self.read).kind, "changed", now)
+        self.broken = True
+        self.assertEqual(services.reset(self.D, self.read).kind, "unknown")
+        self.assertEqual(self.calls, [])
+
+    def test_reset_result_comes_from_the_second_read(self):
+        def partly(names):
+            self.user = [self.D[2], "app-nowa@9.service"]
+            return 1, "", "Failed to reset failed state"
+
+        def liar(names):  # kod 0, a statusy zostaly
+            return 0, "", ""
+
+        def lost(names):
+            self.broken = True
+            return 124, "", "przekroczono limit czasu (30 s)"
+        self.user, self.after = [*self.D], partly
+        outcome = services.reset(self.D, self.read)
+        self.assertEqual((outcome.kind, outcome.cleared, outcome.left, outcome.new), ("done", self.D[:2], self.D[2:], ["app-nowa@9.service"]))
+        for part in ("Wyczyszczone statusy: 2.", "Nadal z błędem: 1.", "Nowe błędy: 1.", "Failed to reset"):
+            self.assertIn(part, services.message(outcome))
+        self.user, self.after = [*self.D], liar
+        outcome = services.reset(self.D, self.read)
+        self.assertEqual((outcome.cleared, outcome.left), ([], self.D))
+        self.assertNotIn("Wyczyszczone", services.message(outcome))
+        self.after = lost
+        outcome = services.reset(self.D, self.read)
+        self.assertEqual((outcome.kind, outcome.item.level), ("unverified", UNKNOWN))
+        self.assertIn("nie udało się sprawdzić", services.message(outcome))
+        self.assertTrue(all(c[:4] == ["systemctl", "--user", "reset-failed", "--"] and len(c) > 4 for c in self.calls))
 
 
 class RetentionTest(Temp):
@@ -688,7 +810,7 @@ class LanguageTest(Temp):
     FILES = [Path(__file__).resolve().parent.parent / p for p in (
         "arch_cleaner/checks.py", "arch_cleaner/state.py", "arch_cleaner/app.py", "arch_cleaner/__main__.py",
         "arch_cleaner/simple.py", "arch_cleaner/gui.py", "arch_cleaner/update.py", "arch_cleaner/updater.py",
-        "arch_cleaner/restore.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/usage.py", "arch_cleaner/switch.py", "arch_cleaner/table.py", "arch_cleaner/versions.py", "arch_cleaner/facts.py", "arch_cleaner/aur.py", "arch_cleaner/theme.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
+        "arch_cleaner/restore.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/usage.py", "arch_cleaner/switch.py", "arch_cleaner/table.py", "arch_cleaner/versions.py", "arch_cleaner/facts.py", "arch_cleaner/services.py", "arch_cleaner/aur.py", "arch_cleaner/theme.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
 
     def setUp(self):
         super().setUp()
@@ -972,7 +1094,16 @@ Name            : mesa\nDescription     : Grafika\nInstalled Size  : 90.00 MiB\n
 
     def test_facts_services(self):
         self.assertEqual(self.advanced_tables("services", ["cups.service (systemowa)", "x@1.service (użytkownika)", "", "Rada: systemctl status", "", "Aplikacje:", "app-a.service"]), [
-            ("", ["Usługa", "Rodzaj"], [["cups.service", "systemowa"], ["x@1.service", "użytkownika"]]), "Rada: systemctl status\n\nAplikacje:", ("", ["Aplikacja"], [["app-a.service"]])])
+            ("Usługi systemowe z błędem", ["Usługa"], [["cups.service"]]), ("Usługi użytkownika z błędem", ["Usługa"], [["x@1.service"]]),
+            "Rada: systemctl status\n\nAplikacje:", ("", ["Aplikacja"], [["app-a.service"]])])  # wynik zapisany przez starsza wersje
+        hint = "Jeśli działają, wyczyść wpisy: systemctl --user reset-failed"
+        item = Item("services", "", ERROR, "", ["cups.service (systemowa)", "", "Rada", "", "Aplikacje, które zakończyły się błędem:", "app-a@1.service", "app-a@2.service", "app-b.service", "", hint],
+                    apps=[["app-a@1.service", "a", "Ala"], ["app-a@2.service", "a", "Ala"], ["app-b.service", "", ""]])
+        found = facts.blocks(item)
+        self.assertEqual([b if isinstance(b, str) else (b.lines, b.hint) if isinstance(b, facts.Technical) else (b.title, b.rows) for b in found], [
+            ("Usługi systemowe z błędem", [["cups.service"]]), "Rada",
+            ("Aplikacje zakończone błędem", [["Ala", "2", "Zarejestrowano błąd"], ["app-b.service", "1", "Zarejestrowano błąd"]]),
+            (["app-a@1.service", "app-a@2.service", "app-b.service"], hint)])
 
     def test_network_shares(self):
         def read(*lines):
@@ -1162,9 +1293,9 @@ class GuiTest(Temp):
             self.assertEqual((entry.text(), view.name.text(), view.summary.text()), (item.title, item.title, item.summary))
             self.assertEqual(entry.data(gui.Qt.AccessibleTextRole), f"{item.title}: {view.state.text()}")
             self.assertFalse(entry.icon().isNull())
-            self.assertIn(time.strftime("%d.%m.%Y %H:%M", time.localtime(item.checked_at)), view.view.toPlainText())
+            self.assertIn(time.strftime("%d.%m.%Y %H:%M", time.localtime(item.checked_at)), self.words(view))
             for line in item.details:
-                self.assertIn(line, view.view.toPlainText())  # tekst, nie HTML
+                self.assertIn(line, self.words(view))  # tekst, nie HTML
             seen.append((view.state.text(), entry.data(gui.Qt.UserRole), view.mascot.name))
         self.assertEqual(seen, [("Stan prawidłowy", "state_ok", "health_ok"), ("Wymaga uwagi", "state_attention", "health_attention"),
                                 ("Wykryto problem", "state_error", "health_error"), ("Informacja", "state_info", "advanced_scholar"),
@@ -1190,7 +1321,7 @@ class GuiTest(Temp):
         view = self.open_health([Item("services", "Usługi", ERROR, "awaria", [f"usluga-{n}.service" for n in range(60)])])
         self.assertFalse(view.list.isVisible())  # jedna pozycja nie potrzebuje listy
         self.assertEqual(view.mascot.side(), 0)
-        self.assertGreater(view.view.verticalScrollBar().maximum(), 0)
+        self.assertGreater(view.view.verticalScrollBar().maximum() + view.blocks.verticalScrollBar().maximum(), 0)
         self.window.use_items(self.HEALTH)
         self.app.processEvents()
         self.assertGreaterEqual(view.mascot.side(), 130)
@@ -1388,6 +1519,154 @@ class GuiTest(Temp):
                 for unwanted in (run, reachable, statvfs):
                     unwanted.assert_not_called()
             self.assertEqual(seen[0], seen[1])
+
+    # -------------------------------------------------- statusy aplikacji
+    UNITS = [f"app-org.kde.dolphin@{n}.service" for n in ("a1", "b2", "c3")]
+
+    def failed_apps(self, system=(), units=None, extra=(), level=None):
+        units = [*(self.UNITS if units is None else units), *extra]
+        lines = [f"{u} (systemowa)" for u in system]
+        apps = ["Aplikacje, które zakończyły się błędem:", *units, "", "Jeśli działają, wyczyść wpisy: systemctl --user reset-failed"] if units else []
+        return Item("services", "Usługi", level or (ERROR if system else INFO if units else OK), "podsumowanie", [*lines, *([""] if lines and apps else []), *apps],
+                    apps=[[u, *(("org.kde.dolphin", "Dolphin") if u in self.UNITS else ("", ""))] for u in units])
+
+    def open_services(self, item):
+        self.window.show()
+        self.window.resize(720, 540)
+        self.window.use_items([i if i.key != "services" else item for i in self.ALL])
+        self.window.open_details(simple.HEALTH, "Zdrowie komputera")
+        self.pick(self.window.health, "services")
+        self.settle_layout()
+        return self.window.health
+
+    def finish_reset(self):
+        end = time.time() + 5
+        while self.window.clearing and time.time() < end:
+            self.app.processEvents()
+            time.sleep(0.01)
+        self.assertFalse(self.window.clearing)
+        self.settle_layout()
+
+    def test_services_view(self):
+        cases = ((self.failed_apps(), "state_info", "advanced_scholar", 3), (self.failed_apps(["cups.service"]), "state_error", "health_error", 3),
+                 (self.failed_apps(units=[]), "state_ok", "health_ok", 0), (self.failed_apps(units=[], extra=["app-backend.service"]), "state_info", "advanced_scholar", 0),
+                 (Item("services", "Usługi", UNKNOWN, "nie udało się sprawdzić", ["Failed to connect"]), "state_unknown", "health_unknown", 0))
+        for item, icon, mascot, count in cases:
+            view = self.open_services(item)
+            self.assertEqual((view.list.currentItem().data(health.STATE_ROLE), view.mascot.name), (icon, mascot))
+            self.assertEqual((view.button.isVisible(), view.button.text(), view.button.isEnabled()), (True, f"Wyczyść statusy ({count})", count > 0))
+            self.assertTrue(view.button.toolTip() and not view.button.icon().isNull())
+            for line in filter(None, item.details):
+                self.assertIn(line.removesuffix(" (systemowa)") if not line.startswith("Aplikacje,") else "", self.words(view) + "\n".join(
+                    t.text.toPlainText() + t.hint.text() for t in view.blocks.findChildren(health.Technical)))
+            self.window.open_details(None, "x")  # tryb zaawansowany tylko informuje
+            advanced = self.window.advanced
+            self.pick(advanced, "services")
+            self.assertTrue(advanced.button.isHidden())
+            self.assertEqual((advanced.state.text(), advanced.mascot.name), (view.state.text(), mascot))
+        view = self.open_services(self.failed_apps(["cups.service"]))
+        tables = view.blocks.findChildren(health.InfoTable)
+        self.assertEqual([[t.item(0, x).text() for x in range(t.columnCount())] for t in tables], [["cups.service"], ["Dolphin", "3", "Zarejestrowano błąd"]])
+        self.window.resize(520, 420)
+        self.settle_layout()
+        self.assertTrue(view.button.width() >= view.button.sizeHint().width() and view.button.y() > view.state.y())  # ciasno: przycisk pod stanem, caly
+        self.assertTrue(self.window.rect().contains(QRect(view.button.mapTo(self.window, QPoint(0, 0)), view.button.size())))
+        self.window.resize(720, 540)
+        self.settle_layout()
+        self.assertGreater(view.button.x(), view.state.x())
+        fold = view.blocks.findChildren(health.Technical)[0]
+        self.assertTrue(fold.text.isHidden())
+        QTest.keyClick(fold.button, gui.Qt.Key_Space)
+        self.settle_layout()
+        self.assertTrue(fold.text.isVisible() and all(u in fold.text.toPlainText() for u in self.UNITS))
+        self.assertTrue(fold.text.textInteractionFlags() & gui.Qt.TextSelectableByMouse)
+        self.assertEqual(fold.text.verticalScrollBar().maximum(), 0)
+
+    def test_aur_button_stays_beside_the_state(self):
+        view = self.open_updates()
+        view.list.setCurrentRow(1)
+        self.window.resize(520, 420)
+        self.settle_layout()
+        self.assertGreater(view.button.x(), view.state.x())
+        self.assertGreaterEqual(view.intro.height(), view.intro.heightForWidth(view.intro.width()))
+
+    def test_reset_flow(self):
+        view = self.open_services(self.failed_apps(["cups.service"]))
+        after = self.failed_apps(["cups.service"], units=[])
+        reads, orders = [self.failed_apps(["cups.service"]), after], []
+        with mock.patch.object(checks, "services", lambda root: reads.pop(0)), mock.patch.object(gui.Window, "confirm_reset") as confirm, \
+             mock.patch.object(checks, "run", lambda cmd, timeout=60: (orders.append(cmd), (0, "", ""))[1]):
+            confirm.return_value = False
+            view.button.click()  # anulowanie
+            self.assertEqual((orders, len(reads), self.window.clearing), ([], 2, False))
+            self.assertEqual([e[0] for e in confirm.call_args[0][0]], self.UNITS)
+            confirm.return_value = True
+            view.button.click()
+            self.assertTrue(self.window.clearing and not view.button.isEnabled())
+            view.button.click()  # drugie klikniecie
+            self.window.clear_states("services")
+            self.window.refresh()
+            self.assertFalse(self.window.busy)  # F5 poczeka
+            self.finish_reset()
+        self.assertEqual((orders, confirm.call_count), ([["systemctl", "--user", "reset-failed", "--", *self.UNITS]], 2))
+        self.assertEqual((view.button.text(), view.button.isEnabled(), view.mascot.name), ("Wyczyść statusy (0)", False, "health_error"))  # awaria zostaje
+        self.assertIn("Wyczyszczone statusy: 3.", view.why.text())
+        self.assertIn("cups.service", self.words(view))
+        self.assertEqual(next(i for i in state.load() if i.key == "services").apps, [])
+        self.window.scan_start = time.time() + 1  # wynik starszy niz ostatnie sprawdzanie
+        self.window.use_items([self.failed_apps() if i.key == "services" else i for i in self.window.items])
+        self.assertFalse(view.button.isEnabled())
+
+    def test_reset_shows_failed_reread(self):
+        view = self.open_services(self.failed_apps())
+        reads = [self.failed_apps(), Item("services", "Usługi", UNKNOWN, "nie udało się sprawdzić", ["Failed to connect"])]
+        with mock.patch.object(checks, "services", lambda root: reads.pop(0)), mock.patch.object(gui.Window, "confirm_reset", lambda *a: True), \
+             mock.patch.object(checks, "run", lambda cmd, timeout=60: (0, "", "")):
+            view.button.click()
+            self.finish_reset()
+        self.assertEqual((view.state.text(), view.mascot.name, view.button.isEnabled()), ("Brak danych", "health_unknown", False))
+        self.assertIn("nie udało się sprawdzić wyniku", view.why.text())
+        view = self.open_services(self.failed_apps())
+        with mock.patch.object(services, "reset", side_effect=RuntimeError("cos pekło")), mock.patch.object(gui.Window, "confirm_reset", lambda *a: True):
+            view.button.click()
+            self.finish_reset()
+        self.assertIn("cos pekło", view.why.text())
+        self.assertEqual(view.name.text(), "Usługi")
+
+    def test_nothing_resets_by_itself(self):
+        with mock.patch.object(services, "reset") as reset, mock.patch.object(gui.Window, "confirm_reset") as confirm:
+            view = self.open_services(self.failed_apps())
+            self.with_theme()
+            for mode in (theme.DARK, theme.LIGHT):
+                self.window.switch.buttons[mode].click()
+            for row in (0, 1, 2):
+                view.list.setCurrentRow(row)
+            self.window.refresh()
+            self.settle()
+            self.window.switch_language()
+            self.settle()
+            self.window.updates_details.acted.emit("services")
+            self.window.advanced.acted.emit("services")
+            reset.assert_not_called()
+            confirm.assert_not_called()
+
+    def test_reset_dialog(self):
+        entries = self.failed_apps(extra=[r"app-bardzo\x2ddlugi" + "x" * 150 + "@1.service"]).apps
+        dialog = gui.ResetDialog(self.window, entries)
+        self.addCleanup(dialog.close)
+        dialog.show()
+        self.settle_layout()
+        text = "\n".join(label.text() for label in dialog.findChildren(gui.QLabel))
+        for part in ("Nie rozwiązuje to przyczyny błędu", "liczniki", "Statusy do wyczyszczenia: 4", "Dolphin: 3"):
+            self.assertIn(part, text)
+        self.assertTrue(all(e[0] in dialog.findChildren(health.Technical)[0].text.toPlainText() for e in entries))
+        self.assertEqual(dialog.findChildren(QLineEdit), [])  # zadnego hasla
+        self.assertTrue(dialog.cancel.isDefault() and not dialog.clear.isDefault())
+        QTest.keyClick(dialog, gui.Qt.Key_Return)
+        self.assertEqual((dialog.isVisible(), dialog.result()), (False, 0))  # Enter anuluje
+        dialog.show()
+        dialog.clear.click()
+        self.assertEqual(dialog.result(), 1)
 
     def test_unread_bar_looks_like_no_number(self):
         """Pasek bez odczytu nie moze wygladac jak pusty ani jak pelny."""
