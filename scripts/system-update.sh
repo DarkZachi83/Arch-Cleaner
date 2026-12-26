@@ -448,7 +448,8 @@ upgrade() {
   if ! grep -q 'transaction started' <<<"$new_log"; then
     header 'Zakończono bez zmian' 'Finished without changes'
     info "Pacman nie zmienił żadnych pakietów (kod $rc): odmowa, brak zmian albo błąd widoczny wyżej." "Pacman changed no packages (code $rc): declined, nothing to do, or the error above."
-    info "Kopia z $STAMP nie jest już potrzebna; usuniesz ją w arch-cleaner klawiszem s." "The backup from $STAMP is not needed; you can delete it in arch-cleaner with key s."
+    if (( WINDOW )); then info "Kopia z $STAMP nie jest już potrzebna; usuniesz ją w Punktach powrotu." "The backup from $STAMP is not needed; you can delete it in Restore points."
+    else info "Kopia z $STAMP nie jest już potrzebna; usuniesz ją w arch-cleaner klawiszem s." "The backup from $STAMP is not needed; you can delete it in arch-cleaner with key s."; fi
     if (( rc != 0 )); then
       note 'Jeśli błąd dotyczył kluczy lub podpisów, odśwież klucze i dokończ aktualizację:' 'If the error was about keys or signatures, refresh the keys and finish the update:'
       note "  sudo pacman -Sy $({ pacman -Qq archlinux-keyring endeavouros-keyring cachyos-keyring 2>/dev/null || true; } | paste -sd' ') && sudo pacman -Su"
@@ -585,7 +586,9 @@ health_check() {
   if command -v pacdiff >/dev/null; then
     out="$(pacdiff --output 2>/dev/null | grep '\.pacnew$' || true)"
     if [[ -n "$out" ]]; then
-      info 'Nowe wersje plików konfiguracyjnych czekają na przejrzenie (arch-cleaner, klawisz p):' 'New versions of config files are waiting (arch-cleaner, key p):'; indent "$out"
+      if (( WINDOW )); then info 'Nowe wersje plików konfiguracyjnych czekają na przejrzenie (Więcej → Otwórz wersję terminalową, klawisz p):' 'New versions of config files are waiting (More → Open the terminal version, key p):'
+      else info 'Nowe wersje plików konfiguracyjnych czekają na przejrzenie (arch-cleaner, klawisz p):' 'New versions of config files are waiting (arch-cleaner, key p):'; fi
+      indent "$out"
     else ok 'Brak plików .pacnew do scalenia' 'No .pacnew files to review'; fi
   fi
 
@@ -598,7 +601,11 @@ health_check() {
   else info 'fstrim.timer nie jest aktywny — TRIM nie uruchamia się sam.' 'fstrim.timer is not active — TRIM does not run by itself.'; fi
 
   out="$(pacman -Qmq 2>/dev/null || true)"
-  if [[ -n "$out" ]]; then n="$(wc -l <<<"$out")"; info "Pakiety spoza repozytoriów (np. AUR): $n — zaktualizujesz je w arch-cleaner klawiszem a." "Packages outside the repositories (e.g. AUR): $n — update them in arch-cleaner with key a."; fi
+  if [[ -n "$out" ]]; then
+    n="$(wc -l <<<"$out")"
+    if (( WINDOW )); then info "Pakiety spoza repozytoriów (np. AUR): $n — te z AUR zaktualizujesz tu: Aktualizacje → Aktualizacje AUR." "Packages outside the repositories (e.g. AUR): $n — update the AUR ones here: Updates → AUR updates."
+    else info "Pakiety spoza repozytoriów (np. AUR): $n — zaktualizujesz je w arch-cleaner klawiszem a." "Packages outside the repositories (e.g. AUR): $n — update them in arch-cleaner with key a."; fi
+  fi
   if command -v flatpak >/dev/null; then info 'Flatpak aktualizujesz osobno: flatpak update' 'Flatpak is updated separately: flatpak update'; fi
 }
 
@@ -612,7 +619,9 @@ cleanup() {
   fi
   if [[ -f "$RETENTION_SCRIPT" ]] && command -v python3 >/dev/null; then
     note 'Przegląd migawek i kopii:' 'Snapshots and backups:'
-    logged python3 "$RETENTION_SCRIPT" --lang "$UI_LANG" || info 'Nie udało się ocenić retencji; nic nie usunięto.' 'Could not review the snapshots; nothing deleted.'
+    local who=()
+    if (( WINDOW )); then who=(--in-window); fi
+    logged python3 "$RETENTION_SCRIPT" --lang "$UI_LANG" "${who[@]}" || info 'Nie udało się ocenić retencji; nic nie usunięto.' 'Could not review the snapshots; nothing deleted.'
   fi
 }
 

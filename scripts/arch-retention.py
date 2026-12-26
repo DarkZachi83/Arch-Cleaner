@@ -178,12 +178,12 @@ def delete(source, folder: Path, keep: int, names, baseline: str = '') -> int:
         print(tr("[STOP] {} Nic nie usunięto.", e), file=sys.stderr)
         return 1
     if not chosen:
-        print(tr("[OK] Nic do usuniecia."))
+        print(tr("[OK] Nic do usunięcia."))
         return 0
     if not sys.stdin.isatty():
         print(tr("[STOP] Usuwanie wymaga interaktywnego terminala."), file=sys.stderr)
         return 2
-    print(tr("Do usuniecia (migawka + kopia /boot):"))
+    print(tr("Do usunięcia (migawka + kopia /boot):"))
     for snap, name in chosen:
         print(f'  {snap} + {name}')
     print(tr("UWAGA: tej operacji nie da sie cofnac."))
@@ -201,7 +201,7 @@ def delete(source, folder: Path, keep: int, names, baseline: str = '') -> int:
         print(tr("[STOP] {} Nic nie usunięto.", e), file=sys.stderr)
         return 1
     if fresh != chosen:
-        print(tr("[STOP] Lista kandydatow zmienila sie; powtorz podglad."), file=sys.stderr)
+        print(tr("[STOP] Lista kandydatów zmieniła się; powtórz podgląd."), file=sys.stderr)
         return 1
     return remove_pairs(source, folder, chosen, lambda text, bad=False: print(text, file=sys.stderr if bad else sys.stdout, flush=True))
 
@@ -247,12 +247,12 @@ def window_delete(source, folder: Path, keep: int, pairs, baseline: str, tool: s
     return code
 
 
-def report(snaps: list[Snapshot], folder: Path, keep: int, baseline: str = '') -> int:
+def report(snaps: list[Snapshot], folder: Path, keep: int, baseline: str = '', in_window: bool = False) -> int:
     kept, old, skipped = classify(snaps, folder, keep, baseline)
-    print(tr("=== RETENCJA MIGAWEK I KOPII /boot (tylko podglad) ==="))
+    print(tr("=== RETENCJA MIGAWEK I KOPII /boot (tylko podgląd) ==="))
     if baseline:
         print(tr("Chroniona migawka bazowa: {}", baseline))
-    print(tr("Zachowuje {} najnowszych poprawnych par.", keep))
+    print(tr("Zachowuję {} najnowszych poprawnych par.", keep))
     for snap, name in kept:
         print(tr("[ZACHOWAJ] {} + {}", snap, name))
     for snap, name in skipped:
@@ -263,9 +263,10 @@ def report(snaps: list[Snapshot], folder: Path, keep: int, baseline: str = '') -
     if reason:
         print(tr("[STOP] {} Usuwanie jest zablokowane.", reason))
     elif old:
-        print(tr("[INFO] Aby usunac: arch-cleaner, klawisz \"s\", albo: sudo arch-retention.py --apply"))
+        print(tr("[INFO] Stare punkty możesz usunąć w oknie „Punkty powrotu”.") if in_window else
+              tr("[INFO] Aby usunąć: arch-cleaner, klawisz \"s\", albo: sudo arch-retention.py --apply"))
     else:
-        print(tr("[OK] Nic do usuniecia."))
+        print(tr("[OK] Nic do usunięcia."))
     return 0
 
 
@@ -277,6 +278,7 @@ def main(argv=None):
     mode.add_argument('--apply', action='store_true', help=tr("Usun wszystkie starsze pary po potwierdzeniu"))
     mode.add_argument('--delete', nargs='+', metavar='MIGAWKA', help=tr("Usun wskazane pary po potwierdzeniu"))
     mode.add_argument('--window-delete', nargs='+', metavar='MIGAWKA+ARCHIWUM', help=tr("Usun pary potwierdzone w oknie programu"))
+    parser.add_argument('--in-window', action='store_true', help=argparse.SUPPRESS)  # wynik czyta czlowiek w oknie, nie w terminalu
     parser.add_argument('--lang', choices=LANGUAGES, default=language())
     args = parser.parse_args(argv)
     use(args.lang)
@@ -311,7 +313,7 @@ def main(argv=None):
         if args.json:
             print(json.dumps(as_data(snaps, folder, keep, cfg.baseline, tool)))
             return 0
-        return report(snaps, folder, keep, cfg.baseline)
+        return report(snaps, folder, keep, cfg.baseline, args.in_window)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
         print(tr("[STOP] Nie można odczytać migawek lub kopii: {}", e), file=sys.stderr)
         return 1

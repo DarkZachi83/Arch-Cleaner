@@ -66,7 +66,9 @@ def _programs(it: dict[str, Item]) -> Card:
     known = any(it[k].level != UNKNOWN for k in ("updates", "aur", "flatpak") if k in it)
     text = tr("System i programy są aktualne") if known else tr("Nie udało się sprawdzić")
     if total:
-        text = tr("Czeka {}", plural(total, "aktualizacja", "aktualizacje", "aktualizacji"))
+        number = plural(total, "aktualizacja", "aktualizacje", "aktualizacji")
+        few = total % 10 in (2, 3, 4) and total % 100 not in (12, 13, 14)  # czekaja 2, ale czeka 5
+        text = tr("Czekają {}", number) if few else tr("Czeka {}", number)
     elif it.get("flatpak") and it["flatpak"].level == WARN:
         text = tr("Jedna z aplikacji nie dostaje już poprawek")
     level = max((it[k].level for k in ("updates", "aur", "flatpak") if k in it), key=RANK.get, default=UNKNOWN)

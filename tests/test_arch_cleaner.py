@@ -490,6 +490,15 @@ class RetentionTest(Temp):
     def test_roles(self):
         self.assertEqual([self.role(n) for n in self.names], ["candidate"] * 2 + ["kept"] * 3 + ["newest"] * 2)
 
+    def test_hint_fits_the_place(self):
+        """W oknie nie ma klawisza "s"; w terminalu nie ma okna "Punkty powrotu"."""
+        for in_window, here, absent in ((True, "„Punkty powrotu”", "klawisz"), (False, 'klawisz "s"', "oknie")):
+            with mock.patch("builtins.print") as out:
+                retention.report(self.source.read(), self.root, 5, self.base, in_window)
+            text = "\n".join(str(c.args[0]) for c in out.call_args_list)
+            self.assertIn(here, text)
+            self.assertNotIn(absent, text)
+
     def test_apply_keeps_five(self):
         self.assertEqual(self.delete(None), 0)
         self.assertEqual(self.archives(), 5)
@@ -623,6 +632,8 @@ class SimpleTest(unittest.TestCase):
                  Item("dkms", "Moduły DKMS", WARN, "x"), Item("services", "Usługi", OK, "x")]
         updates, space, restore, health = simple.cards(items)
         self.assertEqual(updates.text, "Czeka 5 aktualizacji")
+        for count, text in ((1, "Czeka 1 aktualizacja"), (2, "Czekają 2 aktualizacje"), (4, "Czekają 4 aktualizacje"), (12, "Czeka 12 aktualizacji"), (23, "Czekają 23 aktualizacje")):
+            self.assertEqual(simple.cards([Item("updates", "", WARN, "", count=count)])[0].text, text)
         self.assertEqual(space.text, "Niepotrzebne programy: 4 • Stare pliki instalacyjne: 19.2 GiB")
         self.assertEqual((restore.level, health.level, health.text), (WARN, WARN, "Do sprawdzenia: dodatkowe sterowniki"))
 
