@@ -117,6 +117,8 @@ def health_state(item: Item) -> HealthState:
     """Wynik kontroli na ekranie zdrowia. Nieznany poziom nigdy nie udaje dobrego stanu."""
     if item.key == "kernel" and item.level == WARN:  # jedyne ostrzezenie kernela to czekajacy restart
         return HealthState("state_restart", tr("Potrzebny restart"), "health_attention")
+    if item.key == "network" and item.level == INFO:  # serwer poza zasiegiem to ani awaria, ani potwierdzenie, ze dziala
+        return HealthState("state_info", tr("Informacja"), "advanced_scholar")
     return {
         OK: HealthState("state_ok", tr("Stan prawidłowy"), "health_ok"),
         INFO: HealthState("state_ok", tr("Nic pilnego"), "health_ok"),
@@ -190,6 +192,35 @@ def disk_usage(item: Item | None) -> tuple[list[Usage], list[str]]:
         except (TypeError, ValueError):
             other.append(line)
     return found, other
+
+
+@dataclass
+class Share:
+    """Udzial sieciowy, ktorego nie da sie teraz odczytac. Pojemnosci nie znamy, wiec nie ma tu zadnych liczb."""
+    mount: str
+
+
+def network_shares(item: Item) -> list[Share | str]:
+    """Udzialy i teksty w kolejnosci z wyniku kontroli. Kontrola podaje tylko udzialy niepodlaczone, wiec kazdy jest niedostepny,
+    takze wtedy, gdy sam serwer odpowiada. Pusta lista = brak udzialow w wyniku, zostaje zwykly tekst."""
+    found: list[Share | str] = []
+    for line in item.details:
+        if re.fullmatch(r"/.*|\S+\.mount", line):
+            found.append(Share(line))
+        elif found and isinstance(found[-1], str):
+            found[-1] += "\n" + line
+        else:
+            found.append(line)
+    found = [part.strip("\n") if isinstance(part, str) else part for part in found]
+    return [part for part in found if part] if any(isinstance(part, Share) for part in found) else []
+
+
+def bars(item: Item) -> tuple[list[Usage | Share | str], list[str]]:
+    """Co pokazac na paskach i co zostaje tekstem pod nimi."""
+    if item.key == "disk":
+        return disk_usage(item)
+    shares = network_shares(item) if item.key == "network" else []
+    return shares, [] if shares else item.details
 
 
 def plain_name(key: str) -> str:

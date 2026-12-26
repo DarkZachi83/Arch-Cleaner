@@ -899,11 +899,18 @@ Name            : mesa\nDescription     : Grafika\nInstalled Size  : 90.00 MiB\n
             "cos niezrozumialego", ("", head, [["a", "1", "2", "x86_64", "built"]])])
         self.assertEqual(self.advanced_tables("dkms", ["xone: brak dla kernela 7.4", "", "Spróbuj: sudo dkms autoinstall"]), ["xone: brak dla kernela 7.4\n\nSpróbuj: sudo dkms autoinstall"])
 
-    def test_facts_services_and_network(self):
+    def test_facts_services(self):
         self.assertEqual(self.advanced_tables("services", ["cups.service (systemowa)", "x@1.service (użytkownika)", "", "Rada: systemctl status", "", "Aplikacje:", "app-a.service"]), [
             ("", ["Usługa", "Rodzaj"], [["cups.service", "systemowa"], ["x@1.service", "użytkownika"]]), "Rada: systemctl status\n\nAplikacje:", ("", ["Aplikacja"], [["app-a.service"]])])
-        self.assertEqual(self.advanced_tables("network", ["Serwer odpowiada:", "/mnt/a b", "", "Podłącz: sudo mount -a", "", "Serwer poza zasięgiem (nas):", "/mnt/c", "", "To normalne."]), [
-            "Serwer odpowiada:", ("", ["Punkt montowania"], [["/mnt/a b"]]), "Podłącz: sudo mount -a\n\nSerwer poza zasięgiem (nas):", ("", ["Punkt montowania"], [["/mnt/c"]]), "To normalne."])
+
+    def test_network_shares(self):
+        def read(*lines):
+            return simple.network_shares(Item("network", "", INFO, "", list(lines)))
+        share = simple.Share
+        self.assertEqual(read("Serwer odpowiada:", "/mnt/a b", "", "Podłącz: sudo mount -a", "", "Serwer poza zasięgiem (nas):", "/mnt/c", "x-y.mount", "", "To normalne."), [
+            "Serwer odpowiada:", share("/mnt/a b"), "Podłącz: sudo mount -a\n\nSerwer poza zasięgiem (nas):", share("/mnt/c"), share("x-y.mount"), "To normalne."])
+        self.assertEqual((read(), read("sam komunikat")), ([], []))  # bez udzialow zostaje zwykly tekst
+        self.assertEqual(simple.bars(Item("network", "", INFO, "", ["sam komunikat"])), ([], ["sam komunikat"]))
 
     def test_facts_snapshots(self):
         ours = "2026-12-24_12-46-39  O  Przed aktualizacja pacman 2026-12-24_12-46-28; boot: boot-2026-12-24_12-46-28.tar.gz"
@@ -1089,7 +1096,7 @@ class GuiTest(Temp):
                 self.assertIn(line, view.view.toPlainText())  # tekst, nie HTML
             seen.append((view.state.text(), entry.data(gui.Qt.UserRole), view.mascot.name))
         self.assertEqual(seen, [("Stan prawidłowy", "state_ok", "health_ok"), ("Wymaga uwagi", "state_attention", "health_attention"),
-                                ("Wykryto problem", "state_error", "health_error"), ("Nic pilnego", "state_ok", "health_ok"),
+                                ("Wykryto problem", "state_error", "health_error"), ("Informacja", "state_info", "advanced_scholar"),
                                 ("Brak danych", "state_unknown", "health_unknown"), ("Stan prawidłowy", "state_ok", "health_ok")])
 
     def test_health_refresh_keeps_category_and_changes_picture(self):
@@ -1142,6 +1149,8 @@ class GuiTest(Temp):
     def words(view):
         """Caly tekst szczegolow, razem z komorkami tabel."""
         found = [view.name.text(), view.summary.text(), view.intro.text(), view.checked.text(), view.view.toPlainText() if not view.view.isHidden() else ""]
+        if not view.disks.isHidden():
+            found += [label.text() for label in view.disks.disks.findChildren(gui.QLabel) if label.isVisibleTo(view)]
         if not view.blocks.isHidden():
             found += [label.text() for label in view.blocks.widget().findChildren(gui.QLabel)]
             for t in view.blocks.widget().findChildren(health.InfoTable):
@@ -1274,6 +1283,53 @@ class GuiTest(Temp):
                 seen.append(labels)
             self.assertEqual(seen[0], seen[1])
             self.assertEqual(seen[1], seen[2])
+
+    def test_network_drives(self):
+        """Serwer wylaczony, dostepny i czesc udzialow: prawdziwy wynik kontroli w obu widokach."""
+        shows = "\n\n".join(f"Where=/mnt/{name}\nWhat=//{host}/{name}\nType=cifs\nId=mnt-{name}.mount" for name, host in (("Filmy", "nas"), ("Foto", "nas"), ("Kopie", "serwer2")))
+        units = [f"mnt-{name}.mount" for name in ("Filmy", "Foto", "Kopie")]
+        away, ready = "Serwer poza zasięgiem ({}):", "Serwer odpowiada, ale te udziały nie są podłączone:"
+        cases = ((set(), "Informacja", "advanced_scholar", [away.format("nas, serwer2")]),
+                 ({"nas", "serwer2"}, "Wymaga uwagi", "health_attention", [ready, "sudo mount -a"]),
+                 ({"nas"}, "Wymaga uwagi", "health_attention", [ready, "sudo mount -a", away.format("serwer2")]))
+        self.window.show()
+        self.window.resize(720, 700)
+        for alive, name, mascot, texts in cases:
+            with ChecksTest.systemctl(self, units, [], shows), mock.patch.object(checks, "reachable", lambda host, port: host in alive):
+                item = checks.network_mounts(self.root)
+            self.window.use_items([i if i.key != "network" else item for i in self.ALL])
+            seen = []
+            with mock.patch.object(checks, "run") as run, mock.patch.object(checks, "reachable") as reachable, mock.patch("os.statvfs") as statvfs:
+                for keys in (simple.HEALTH, None):
+                    self.window.open_details(keys, "x")
+                    view = self.window.pages.currentWidget()
+                    self.pick(view, "network")
+                    self.settle_layout()
+                    labels = [label.text() for label in view.disks.disks.findChildren(gui.QLabel) if label.isVisibleTo(view)]
+                    seen.append(labels)
+                    self.assertEqual((view.state.text(), view.mascot.name), (name, mascot))
+                    self.assertEqual([b for b in view.disks.disks.findChildren(usage.UsageBar) if b.isVisibleTo(view)], [])  # bez zmyslonych liczb
+                    self.assertEqual(len([b for b in view.disks.disks.findChildren(usage.NoBar) if b.isVisibleTo(view)]), 3)
+                    self.assertEqual((labels.count("Niedostępny"), "%" in "".join(labels), "Wolne" in labels), (3, False, False))
+                    for text in [*texts, *(f"/mnt/{n}" for n in ("Filmy", "Foto", "Kopie"))]:
+                        self.assertIn(text, "\n".join(labels))
+                    self.assertTrue(view.checked.isVisible() and view.view.isHidden() and view.blocks.isHidden())
+                for unwanted in (run, reachable, statvfs):
+                    unwanted.assert_not_called()
+            self.assertEqual(seen[0], seen[1])
+
+    def test_unread_bar_looks_like_no_number(self):
+        """Pasek bez odczytu nie moze wygladac jak pusty ani jak pelny."""
+        full, empty, none = usage.UsageBar(), usage.UsageBar(), usage.NoBar()
+        full.set_free(0)
+        empty.set_free(100)
+        pictures = []
+        for bar in (full, empty, none):
+            bar.resize(200, usage.HEIGHT)
+            image = bar.grab().toImage()
+            pictures.append({image.pixelColor(x, usage.HEIGHT // 2).name() for x in range(20, 180)})
+        self.assertEqual([len(p) for p in pictures[:2]], [1, 1])
+        self.assertGreater(len(pictures[2]), 2)  # kreski na tle okna
 
     def settle_layout(self):
         for _ in range(10):  # zawijanie tekstu uklada sie w kilku krokach

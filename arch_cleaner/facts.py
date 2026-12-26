@@ -17,7 +17,6 @@ STAMP = r"\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d"
 # Wiersz, ktory nie pasuje w calosci, zostaje zwyklym tekstem. Nic nie moze zniknac z raportu.
 DKMS = re.compile(r"([^/,:\s]+)/([^,:\s]+)(?:, ([^,:]+), ([^,:]+))?: (.+)")
 UNIT = re.compile(r"(\S+\.(?:service|mount|automount|socket|timer|target|path|slice|scope|swap|device))(?: \((.+)\))?")
-MOUNT = re.compile(r"/.*|\S+\.mount")
 TIMESHIFT = re.compile(rf"({STAMP})  ([OBHDWM](?: [OBHDWM])*)(?:\s+(\S.*))?")
 SNAPPER = re.compile(r"(\d+)  (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)(?:  (.*))?")
 # Opis, ktory nadaje nasz skrypt; sam podaje nazwe kopii, wiec powiazanie nie jest domyslem.
@@ -129,10 +128,6 @@ def _unit(line: str) -> Row | None:
     return ([tr("Usługa"), tr("Rodzaj")], [m[1], m[2]]) if m[2] else ([tr("Aplikacja")], [m[1]])
 
 
-def _mount(line: str) -> Row | None:
-    return ([tr("Punkt montowania")], [line]) if MOUNT.fullmatch(line) else None
-
-
 def _file(line: str) -> Row | None:
     return ([tr("Plik")], [line]) if line.startswith("/") else None
 
@@ -141,7 +136,7 @@ def _package(line: str) -> Row | None:
     return ([tr("Pakiet")], [line]) if re.fullmatch(r"[\w@.+-]+", line) else None
 
 
-_READERS = {"dkms": _dkms, "services": _unit, "network": _mount, "pacnew": _file, "orphans": _package, "foreign": _package}
+_READERS = {"dkms": _dkms, "services": _unit, "pacnew": _file, "orphans": _package, "foreign": _package}
 
 
 def _snapshots(lines: list[str]) -> list[Block]:

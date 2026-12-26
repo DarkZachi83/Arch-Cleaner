@@ -550,10 +550,10 @@
   "Numer": "Number",
   "Opis": "Description",
   "Plik": "File",
-  "Punkt montowania": "Mount point",
   "Rodzaj": "Kind",
   "Tag": "Tag",
   "Usługa": "Service",
-  "Wersja": "Version"
+  "Wersja": "Version",
+  "Niedostępny": "Unavailable"
  }
 }
