@@ -285,6 +285,7 @@ def dkms(root: Path) -> Item | None:
 
 # typ systemu plikow -> port, na ktorym powinien odpowiadac serwer
 NETWORK_FS = {"cifs": 445, "smb3": 445, "nfs": 2049, "nfs4": 2049, "sshfs": 22, "fuse.sshfs": 22}
+SHARE_TIMEOUT = 2.0  # s, na odczyt pojemnosci wszystkich udzialow razem
 
 
 def failed_units(user: bool = False) -> list[str]:
@@ -292,6 +293,12 @@ def failed_units(user: bool = False) -> list[str]:
     if rc != 0:
         raise OSError(err.strip() or tr("systemctl: kod {}", rc))
     return [line.split()[0] for line in lines(out)]
+
+
+def server_of(source: str) -> str:
+    """Serwer ze zrodla montowania: //nas/foto, nas:/foto, ja@nas:/foto, [fd00::1]:/foto; pusty = to nie udzial."""
+    m = re.match(r"//([^/]+)/|(?:[^@/]*@)?(\[[^]]+\]|[^:/]+):", source)
+    return (m[1] or m[2]).strip("[]") if m else ""
 
 
 def failed_network_mounts(units: list[str]) -> dict[str, tuple[str, str, int]]:
@@ -303,9 +310,9 @@ def failed_network_mounts(units: list[str]) -> dict[str, tuple[str, str, int]]:
     found = {}
     for block in out.split("\n\n"):
         f = dict(line.split("=", 1) for line in lines(block) if "=" in line)
-        m = re.match(r"//([^/]+)/|(?:[^@/]*@)?(\[[^]]+\]|[^:/]+):", f.get("What", ""))
-        if f.get("Type") in NETWORK_FS and m and "Id" in f:
-            found[f["Id"]] = (f.get("Where", f["Id"]), (m[1] or m[2]).strip("[]"), NETWORK_FS[f["Type"]])
+        server = server_of(f.get("What", ""))
+        if f.get("Type") in NETWORK_FS and server and "Id" in f:
+            found[f["Id"]] = (f.get("Where", f["Id"]), server, NETWORK_FS[f["Type"]])
     return found
 
 
@@ -341,30 +348,105 @@ def services(root: Path) -> Item:
     return Item(key, title, OK, tr("żadna nie zgłasza awarii"))
 
 
+def connected_shares(root: Path) -> dict[str, str]:
+    """Podlaczone teraz udzialy: {katalog: serwer}. Sama tablica montowan: nie dotyka serwera i nie budzi automontowania."""
+    found = {}
+    for line in (root / "proc/self/mounts").read_text(errors="replace").splitlines():
+        # Znaki specjalne w nazwach sa tam zapisane osemkowo, np. spacja jako 040.
+        source, target, kind = (re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), part) for part in line.split(" ")[:3])
+        found.pop(target, None)  # pozniejszy wpis przykrywa wczesniejszy
+        server = server_of(source)
+        if kind in NETWORK_FS and server:
+            found[target] = server
+    return found
+
+
+def share_space(mounts: list[str]) -> dict[str, tuple[float, float]]:
+    """{katalog: (wolne, calosc) w MiB}. Zawieszony serwer blokuje odczyt, wiec kazdy idzie w osobnym procesie,
+    a na wszystkie razem czekamy najwyzej SHARE_TIMEOUT sekund. Brak wpisu = brak odczytu."""
+    jobs = {}
+    for mount in mounts:
+        try:
+            jobs[mount] = subprocess.Popen(["stat", "-f", "--format=%a %S %b", "--", mount], text=True, stdin=subprocess.DEVNULL,
+                                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            continue
+    found, end = {}, time.monotonic() + SHARE_TIMEOUT
+    for mount, job in jobs.items():
+        try:
+            out, _ = job.communicate(timeout=max(end - time.monotonic(), 0.01))
+            free, block, total = map(int, out.split())
+        except subprocess.TimeoutExpired:
+            job.kill()
+            job.stdout.close()
+            try:
+                job.wait(0.05)
+            except subprocess.TimeoutExpired:
+                pass  # proces zawieszony na dysku sieciowym moze skonczyc sie dopiero, gdy serwer wroci; nie czekamy
+            continue
+        except ValueError:
+            continue
+        if total > 0:  # czesc serwerow nie podaje pojemnosci i zwraca same zera
+            found[mount] = (free * block / 1024**2, total * block / 1024**2)
+    return found
+
+
 def network_mounts(root: Path) -> Item | None:
-    """Poza domem brak serwera to stan normalny; problem jest dopiero, gdy serwer odpowiada."""
+    """Poza domem brak serwera to stan normalny; problem jest dopiero, gdy serwer odpowiada, a udzial nie jest podlaczony."""
     key, title = "network", tr("Dyski sieciowe")
     try:
         mounts = failed_network_mounts(failed_units())
     except OSError:
         return None  # ten sam blad pokaze pozycja "Uslugi"
-    if not mounts:
+    try:
+        online = connected_shares(root)
+    except OSError:
+        online = {}
+    space = share_space(sorted(online)) if online else {}
+    if space:
+        # Udzial odlaczony w trakcie odczytu: liczby bylyby juz z dysku komputera.
+        try:
+            online = {mount: server for mount, server in online.items() if connected_shares(root).get(mount) == server}
+        except OSError:
+            space = {}
+    broken = {(where, host, port) for where, host, port in mounts.values() if where not in online}  # podlaczony recznie to nie awaria
+    if not broken and not online:
         return None
-    alive = {hp: reachable(*hp) for hp in {(host, port) for _, host, port in mounts.values()}}
-    ready = sorted(where for where, host, port in mounts.values() if alive[host, port])
-    away = sorted(where for where, host, port in mounts.values() if not alive[host, port])
+    alive = {hp: reachable(*hp) for hp in {(host, port) for _, host, port in broken}}
+    ready = sorted((host, where) for where, host, port in broken if alive[host, port])
+    away = sorted((host, where) for where, host, port in broken if not alive[host, port])
     details = []
+
+    def row(mount: str) -> str:
+        if mount not in space:
+            return tr("{}  (brak odczytu)", mount)
+        free, total = space[mount]
+        return tr("{:<12} {:>10} wolne z {}", mount, size(free), size(total))
+
+    def section(heading: str, rows: list[str]) -> None:
+        if rows:
+            details.extend([*([""] if details else []), heading, *rows])
+
+    for host in sorted({*online.values(), *(host for host, _ in ready)}):
+        section(tr("Podłączone ({}):", host),
+                [row(mount) for mount, server in sorted(online.items()) if server == host])
+        section(tr("Serwer odpowiada, ale te udziały nie są podłączone ({}):", host), [where for server, where in ready if server == host])
     if ready:
-        details += [tr("Serwer odpowiada, ale te udziały nie są podłączone:"), *ready, "",
-                    tr("Podłącz: sudo mount -a"), ""]
+        details += ["", tr("Podłącz: sudo mount -a")]
+    for host in sorted({host for host, _ in away}):
+        section(tr("Serwer poza zasięgiem ({}):", host), [where for server, where in away if server == host])
     if away:
-        hosts = ", ".join(sorted(host for (host, _), up in alive.items() if not up))
-        details += [tr("Serwer poza zasięgiem ({}):", hosts), *away, "",
-                    tr("To normalne poza domem lub gdy serwer jest wyłączony.")]
+        details += ["", tr("To normalne poza domem lub gdy serwer jest wyłączony.")]
     if ready:
         text = plural(len(ready), "udział do podłączenia", "udziały do podłączenia", "udziałów do podłączenia")
         return Item(key, title, WARN, text, details, len(ready), text)
-    return Item(key, title, INFO, tr("serwer poza zasięgiem"), details, len(away))
+    if away:
+        return Item(key, title, INFO, tr("serwer poza zasięgiem"), details, len(away))
+    text = plural(len(online), "udział podłączony", "udziały podłączone", "udziałów podłączonych")
+    unread = [mount for mount in online if mount not in space]
+    if unread:
+        return Item(key, title, INFO, tr("{}, bez odczytu: {}", text, len(unread)), details)
+    return Item(key, title, OK, text, details)
 
 
 def pacnew(root: Path) -> Item:

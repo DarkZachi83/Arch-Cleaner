@@ -58,10 +58,10 @@ class UsageBar(QWidget):
 class NoBar(QWidget):
     """Pasek udzialu bez odczytu: obrys i ukosne kreski, zeby nie udawal ani 0%, ani 100%."""
 
-    def __init__(self) -> None:
+    def __init__(self, why: str) -> None:
         super().__init__()
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.setAccessibleName(tr("Niedostępny"))
+        self.setAccessibleName(why)
 
     def sizeHint(self) -> QSize:  # noqa: N802 — nazwa z Qt
         return QSize(120, HEIGHT)
@@ -166,8 +166,9 @@ class DiskList(QWidget):
                 continue
             if isinstance(usage, simple.Share):
                 self.add(usage.mount, bold=True)
-                self.add(tr("Niedostępny"))
-                self.column.addWidget(NoBar())
+                state = tr("Podłączony, brak odczytu pojemności") if usage.connected else tr("Niedostępny")
+                self.add(state)
+                self.column.addWidget(NoBar(state))
                 self.column.addSpacing(8)
                 continue
             value = usage.percent_free

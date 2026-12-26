@@ -181,38 +181,54 @@ class Usage:
         return 100 * self.free / self.total if self.total > 0 and 0 <= self.free <= self.total else None
 
 
+def usage(line: str) -> Usage | None:
+    """Liczby z wiersza "katalog  12.0 GiB wolne z 20.0 GiB"; None = innego wiersza nie rozumiem."""
+    m = re.fullmatch(r"(/.*?)\s+([\d.]+) (MiB|GiB) \w+ \w+ ([\d.]+) (MiB|GiB)", line.strip())
+    try:
+        free, total = (float(m[n]) * (1024 if m[n + 1] == "GiB" else 1) for n in (2, 4))
+    except (TypeError, ValueError):
+        return None
+    return Usage(m[1], free, total)
+
+
 def disk_usage(item: Item | None) -> tuple[list[Usage], list[str]]:
     """Liczby z wyniku kontroli dyskow i wiersze, ktorych nie rozumiem. Dysku drugi raz nie mierzymy."""
     found, other = [], []
     for line in item.details if item else []:
-        m = re.fullmatch(r"(/.*?)\s+([\d.]+) (MiB|GiB) \w+ \w+ ([\d.]+) (MiB|GiB)", line.strip())
-        try:
-            free, total = (float(m[n]) * (1024 if m[n + 1] == "GiB" else 1) for n in (2, 4))
-            found.append(Usage(m[1], free, total))
-        except (TypeError, ValueError):
+        read = usage(line)
+        if read:
+            found.append(read)
+        else:
             other.append(line)
     return found, other
 
 
 @dataclass
 class Share:
-    """Udzial sieciowy, ktorego nie da sie teraz odczytac. Pojemnosci nie znamy, wiec nie ma tu zadnych liczb."""
+    """Udzial sieciowy bez liczb: niepodlaczony albo podlaczony, ale serwer nie podal pojemnosci."""
     mount: str
+    connected: bool = False
 
 
-def network_shares(item: Item) -> list[Share | str]:
-    """Udzialy i teksty w kolejnosci z wyniku kontroli. Kontrola podaje tylko udzialy niepodlaczone, wiec kazdy jest niedostepny,
-    takze wtedy, gdy sam serwer odpowiada. Pusta lista = brak udzialow w wyniku, zostaje zwykly tekst."""
-    found: list[Share | str] = []
+def network_shares(item: Item) -> list[Usage | Share | str]:
+    """Udzialy i teksty w kolejnosci z wyniku kontroli. Sam katalog, bez liczb, to udzial niepodlaczony, takze wtedy, gdy serwer odpowiada.
+    Pusta lista = brak udzialow w wyniku, zostaje zwykly tekst."""
+    found: list[Usage | Share | str] = []
+    unread = tr("{}  (brak odczytu)", "")
     for line in item.details:
-        if re.fullmatch(r"/.*|\S+\.mount", line):
+        read = usage(line)
+        if read:
+            found.append(read)
+        elif line.startswith("/") and line.endswith(unread):
+            found.append(Share(line.removesuffix(unread), connected=True))
+        elif re.fullmatch(r"/.*|\S+\.mount", line):
             found.append(Share(line))
         elif found and isinstance(found[-1], str):
             found[-1] += "\n" + line
         else:
             found.append(line)
     found = [part.strip("\n") if isinstance(part, str) else part for part in found]
-    return [part for part in found if part] if any(isinstance(part, Share) for part in found) else []
+    return [part for part in found if part] if any(not isinstance(part, str) for part in found) else []
 
 
 def bars(item: Item) -> tuple[list[Usage | Share | str], list[str]]:

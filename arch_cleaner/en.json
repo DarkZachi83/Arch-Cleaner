@@ -67,6 +67,10 @@
   "plik": [
    "file",
    "files"
+  ],
+  "udział podłączony": [
+   "share connected",
+   "shares connected"
   ]
  },
  "text": {
@@ -122,7 +126,6 @@
   "działają ({} z błędem)": "running ({} with an error)",
   "żadna nie zgłasza awarii": "no failures reported",
   "Dyski sieciowe": "Network drives",
-  "Serwer odpowiada, ale te udziały nie są podłączone:": "The server responds, but these shares are not connected:",
   "Podłącz: sudo mount -a": "Connect: sudo mount -a",
   "Serwer poza zasięgiem ({}):": "Server out of reach ({}):",
   "To normalne poza domem lub gdy serwer jest wyłączony.": "This is normal away from home or when the server is off.",
@@ -554,6 +557,11 @@
   "Tag": "Tag",
   "Usługa": "Service",
   "Wersja": "Version",
-  "Niedostępny": "Unavailable"
+  "Niedostępny": "Unavailable",
+  "Serwer odpowiada, ale te udziały nie są podłączone ({}):": "The server responds, but these shares are not connected ({}):",
+  "Podłączone ({}):": "Connected ({}):",
+  "{}  (brak odczytu)": "{}  (not read)",
+  "{}, bez odczytu: {}": "{}, not read: {}",
+  "Podłączony, brak odczytu pojemności": "Connected, capacity not read"
  }
 }

@@ -192,6 +192,77 @@ class ChecksTest(Temp):
             self.assertIsNone(checks.network_mounts(self.root))
             self.assertEqual(checks.services(self.root).level, OK)
 
+    def shares(self, *rows):
+        """Tablica montowan z udzialami: (zrodlo, katalog, typ)."""
+        base = ["/dev/sda1 / ext4 rw 0 0", "systemd-1 /mnt/uspiony autofs rw 0 0"]
+        self.put("proc/self/mounts", "\n".join([*base, *(" ".join((*row, "rw 0 0")) for row in rows)]) + "\n")
+
+    def test_connected_shares(self):
+        self.shares(("//10.0.0.5/Filmy", "/mnt/Moje\\040filmy", "cifs"), ("nas:/export/foto", "/mnt/foto", "nfs4"), ("ja@nas:/dom", "/mnt/dom", "fuse.sshfs"),
+                    ("[fd00::1]:/x", "/mnt/v6", "nfs"), ("//nas/a", "/mnt/przykryty", "cifs"), ("/dev/sdb1", "/mnt/przykryty", "ext4"), ("portal", "/run/doc", "fuse.portal"))
+        self.assertEqual(checks.connected_shares(self.root), {"/mnt/Moje filmy": "10.0.0.5", "/mnt/foto": "nas", "/mnt/dom": "nas", "/mnt/v6": "fd00::1"})
+
+    def test_network_mounts_connected(self):
+        """Podlaczone, nieudane i bez odczytu: kazdy udzial osobno, pogrupowane po serwerze, bez sumowania."""
+        self.shares(("//nas/Filmy", "/mnt/Filmy", "cifs"), ("//nas/Foto", "/mnt/Foto", "cifs"), ("dom:/kopie", "/mnt/kopie", "nfs4"))
+        room = {"/mnt/Filmy": (1024.0 * 610, 1024.0 * 915.8), "/mnt/kopie": (512.0, 1022.0)}
+        shows = "Where=/mnt/Muzyka\nWhat=//nas/Muzyka\nType=cifs\nId=mnt-Muzyka.mount\n\nWhere=/mnt/Foto\nWhat=//nas/Foto\nType=cifs\nId=mnt-Foto.mount\n"
+        with mock.patch.object(checks, "share_space", lambda mounts: {m: room[m] for m in mounts if m in room}):
+            with self.systemctl([]):
+                item = checks.network_mounts(self.root)
+            self.assertEqual((item.level, item.summary, item.count, item.notice), (INFO, "3 udziały podłączone, bez odczytu: 1", 0, ""))
+            self.assertEqual(item.details, ["Podłączone (dom):", "/mnt/kopie      512 MiB wolne z 1022 MiB", "",
+                                            "Podłączone (nas):", "/mnt/Filmy    610.0 GiB wolne z 915.8 GiB", "/mnt/Foto  (brak odczytu)"])
+            self.assertEqual(simple.network_shares(item), ["Podłączone (dom):", simple.Usage("/mnt/kopie", 512, 1022), "Podłączone (nas):",
+                                                           simple.Usage("/mnt/Filmy", 610 * 1024, 915.8 * 1024), simple.Share("/mnt/Foto", connected=True)])
+            # Udzial podlaczony recznie po nieudanym starcie nie jest awaria.
+            with self.systemctl(["mnt-Muzyka.mount", "mnt-Foto.mount"], [], shows), mock.patch.object(checks, "reachable", lambda h, p: True):
+                item = checks.network_mounts(self.root)
+            self.assertEqual((item.level, item.count, item.summary), (WARN, 1, "1 udział do podłączenia"))
+            self.assertEqual(item.details[-4:], ["Serwer odpowiada, ale te udziały nie są podłączone (nas):", "/mnt/Muzyka", "", "Podłącz: sudo mount -a"])
+            with self.systemctl(["mnt-Muzyka.mount"], [], shows.split("\n\n")[0]), mock.patch.object(checks, "reachable", lambda h, p: False):
+                item = checks.network_mounts(self.root)
+            self.assertEqual((item.level, item.count, item.summary), (INFO, 1, "serwer poza zasięgiem"))
+            self.assertEqual(sum(isinstance(p, simple.Usage) for p in simple.network_shares(item)), 2)  # dzialajace nadal widac
+            room["/mnt/Foto"] = (1.0, 2.0)
+            with self.systemctl([]):
+                item = checks.network_mounts(self.root)
+            self.assertEqual((item.level, item.summary), (OK, "3 udziały podłączone"))
+        for lang in ("en", "pl"):  # te same liczby po odczycie z obu jezykow
+            i18n.use(lang)
+            with self.systemctl([]), mock.patch.object(checks, "share_space", lambda mounts: {"/mnt/Filmy": (1.0, 2.0)}):
+                parts = simple.network_shares(checks.network_mounts(self.root))
+            self.assertEqual([type(p).__name__ for p in parts], ["str", "Share", "str", "Usage", "Share"], lang)
+
+    def test_share_vanished_while_reading(self):
+        """Po odlaczeniu te same liczby pochodzilyby z dysku komputera."""
+        self.shares(("//nas/Filmy", "/mnt/Filmy", "cifs"))
+
+        def read(mounts):
+            self.shares()
+            return {"/mnt/Filmy": (1.0, 2.0)}
+        with self.systemctl([]), mock.patch.object(checks, "share_space", read):
+            self.assertIsNone(checks.network_mounts(self.root))
+
+    def test_share_space_never_waits_for_dead_server(self):
+        script = """#!/bin/sh
+case "$4" in
+  /dobry) echo "100 1048576 200";;
+  /zera) echo "0 4096 0";;
+  /blad) exit 1;;
+  *) exec sleep 30;;
+esac
+"""
+        self.put("bin/stat", script)
+        (self.root / "bin/stat").chmod(0o755)
+        start = time.monotonic()
+        with mock.patch.dict(os.environ, {"PATH": f"{self.root / 'bin'}:{os.environ['PATH']}"}), mock.patch.object(checks, "SHARE_TIMEOUT", 0.5):
+            found = checks.share_space(["/wisi", "/dobry", "/zera", "/blad", "/wisi2", "/wisi3"])
+        self.assertEqual(found, {"/dobry": (100.0, 200.0)})
+        self.assertLess(time.monotonic() - start, 1.5)  # wspolny limit, a nie osobny dla kazdego udzialu
+        real = checks.share_space([str(self.root)])[str(self.root)]
+        self.assertTrue(0 < real[0] <= real[1])
+
     def test_last_upgrade(self):
         day = time.strftime("%Y-%m-%d")
         self.put("var/log/pacman.log", f"[2020-01-01T10:00:00+0100] [ALPM] upgraded a (1 -> 2)\n"
@@ -1288,8 +1359,8 @@ class GuiTest(Temp):
         """Serwer wylaczony, dostepny i czesc udzialow: prawdziwy wynik kontroli w obu widokach."""
         shows = "\n\n".join(f"Where=/mnt/{name}\nWhat=//{host}/{name}\nType=cifs\nId=mnt-{name}.mount" for name, host in (("Filmy", "nas"), ("Foto", "nas"), ("Kopie", "serwer2")))
         units = [f"mnt-{name}.mount" for name in ("Filmy", "Foto", "Kopie")]
-        away, ready = "Serwer poza zasięgiem ({}):", "Serwer odpowiada, ale te udziały nie są podłączone:"
-        cases = ((set(), "Informacja", "advanced_scholar", [away.format("nas, serwer2")]),
+        away, ready = "Serwer poza zasięgiem ({}):", "Serwer odpowiada, ale te udziały nie są podłączone (nas):"
+        cases = ((set(), "Informacja", "advanced_scholar", [away.format("nas"), away.format("serwer2")]),
                  ({"nas", "serwer2"}, "Wymaga uwagi", "health_attention", [ready, "sudo mount -a"]),
                  ({"nas"}, "Wymaga uwagi", "health_attention", [ready, "sudo mount -a", away.format("serwer2")]))
         self.window.show()
@@ -1320,7 +1391,7 @@ class GuiTest(Temp):
 
     def test_unread_bar_looks_like_no_number(self):
         """Pasek bez odczytu nie moze wygladac jak pusty ani jak pelny."""
-        full, empty, none = usage.UsageBar(), usage.UsageBar(), usage.NoBar()
+        full, empty, none = usage.UsageBar(), usage.UsageBar(), usage.NoBar("x")
         full.set_free(0)
         empty.set_free(100)
         pictures = []

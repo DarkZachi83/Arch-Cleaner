@@ -74,6 +74,9 @@ consent and password, makes a backup and a restore point, and then installs. AUR
 
 <p align="center"><img src="docs/img/gui-advanced-en.png" width="620" alt="Advanced mode: a grouped list of all checks and the details of the pacman cache"></p>
 
+- **Network drives** are grouped by server, each share with its own free space bar. Shares that are not connected are grey and
+  marked "Unavailable". The program never mounts anything, and a server that does not answer cannot freeze the window.
+
 - **Computer health** shows the kernel, drivers, services, settings files and disks, each with its state in words and an icon.
 
 <p align="center"><img src="docs/img/gui-health-en.png" width="620" alt="Computer health: kernel and drivers, all good, with Archibald holding a green shield"></p>
@@ -259,6 +262,9 @@ i hasło, robi kopię i punkt powrotu, a potem instaluje. AUR, Flatpak i pliki `
   pakiety spoza repozytoriów, dyski, migawki z kopiami plików startowych i inne. Tylko informuje, niczego tam nie zmienisz.
 
 <p align="center"><img src="docs/img/gui-advanced.png" width="620" alt="Tryb zaawansowany: lista wszystkich kontroli w grupach i szczegóły cache pacmana"></p>
+
+- **Dyski sieciowe** są pogrupowane według serwerów, a każdy udział ma własny pasek wolnego miejsca. Niepodłączone są szare
+  i mają napis „Niedostępny”. Program niczego nie montuje, a serwer, który nie odpowiada, nie zawiesi okna.
 
 - **Zdrowie komputera** pokazuje kernel, sterowniki, usługi, pliki z ustawieniami i dyski, każde ze stanem opisanym słowami i ikoną.
 
