@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 import tempfile
@@ -16,6 +18,24 @@ from .i18n import language, tr
 def cache_dir() -> Path:
     base = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
     return Path(base) / "arch-cleaner"
+
+
+@contextlib.contextmanager
+def turn(wait: bool = True):
+    """Kontrole okna i timera ida po kolei: checkupdates nie dziala dwa razy naraz. Daje False, gdy ktos juz sprawdza."""
+    try:
+        cache_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock = open(cache_dir() / "check.lock", "a")
+    except OSError:
+        yield True  # bez blokady tez da sie sprawdzic
+        return
+    with lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except OSError:
+            yield False
+            return
+        yield True
 
 
 def write(path: Path, text: str) -> None:

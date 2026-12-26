@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QEvent, QFileSystemWatcher, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow,
@@ -17,18 +17,23 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import __version__, aur, checks, facts, i18n, restore, services, simple, space, state, theme, update, versions
+from . import __version__, aur, autostart, checks, facts, i18n, restore, services, simple, space, state, status, theme, update, versions
 from .health import Action, BlockArea, CategoryView
 from .i18n import tr
 from .icons import IconManager, IconView
+from .single import Single
+from .startup import Startup
 from .switch import ThemeSwitch
 from .theme import HeaderPanel, link, tint
 from .restorer import RestoreView
 from .spacer import SpaceView
+from .tray import Tray
 from .updater import UpdateView, update_in_progress
 
 APP_ID = "arch-cleaner-gui"
 SECTION_ICON, STATE_ICON, HEAD_ICON, MENU_ICON, MASCOT = 48, 16, 64, 22, 260  # px, przed skalowaniem ekranu
+LOGIN_DELAY = 60_000  # ms; po zalogowaniu siec potrzebuje chwili
+FRESH = 600  # s; tak swiezego wyniku nie ma sensu powtarzac
 CREDITS = "https://github.com/DarkZachi83/Arch-Cleaner"
 
 
@@ -66,7 +71,9 @@ class CheckTask(QRunnable):
                 count += 1
                 self.signals.step.emit(count, len(checks.CHECKS))
 
-            self.signals.done.emit(state.save(checks.collect(progress=progress)), "")
+            with state.turn():
+                items = state.save(checks.collect(progress=progress))
+            self.signals.done.emit(items, "")
         except Exception as exc:  # noqa: BLE001 — blad ma trafic do okna, a nie zniknac
             self.signals.done.emit(None, str(exc))
 
@@ -191,9 +198,14 @@ class About(QDialog):
 
 
 class Window(QMainWindow):
-    def __init__(self) -> None:
+    def __init__(self, hidden: bool = False) -> None:
+        """hidden: start w tle po zalogowaniu; okno powstaje, ale nikt go jeszcze nie pokazuje."""
         super().__init__()
         self.icons = IconManager()
+        self.tray: Tray | None = None  # bez zasobnika zamkniecie okna konczy program, jak dawniej
+        self.watcher: QFileSystemWatcher | None = None
+        self.leaving = False
+        self.restart: list[str] | None = None  # argumenty, z ktorymi program ma wstac od nowa
         self.items: list[checks.Item] = []
         self.busy = False
         self.clearing = False  # trwa czyszczenie statusow aplikacji
@@ -208,6 +220,8 @@ class Window(QMainWindow):
         self.setWindowIcon(self.icons.icon("app"))
         self.resize(720, 540)
         self.setMinimumSize(520, 420)
+        self.startup = Startup(self, self.icons)
+        self.startup.said.connect(lambda text: self.status.setText(text))
         self.build()
         self.items = [i for i in state.load() if i.lang == i18n.language()]
         self.show_items()
@@ -220,6 +234,9 @@ class Window(QMainWindow):
             else:
                 self.pages.setCurrentWidget(self.updater)
                 self.updater.watch()
+        elif hidden:
+            self.show_checked()
+            QTimer.singleShot(LOGIN_DELAY, self.first_check)
         else:
             QTimer.singleShot(0, self.refresh)
 
@@ -337,19 +354,25 @@ class Window(QMainWindow):
 
     def make_menu(self) -> QMenu:
         menu = QMenu(self)
+        menu.setToolTipsVisible(True)
+        menu.aboutToShow.connect(self.startup.read)
+        # Najpierw to, co robi program, potem jego ustawienia, na koncu wyjscie.
         for text, action, icon, shortcut in (
             (tr("Sprawdź ponownie"), self.refresh, "menu_refresh", QKeySequence.Refresh),
             (tr("Tryb zaawansowany"), lambda: self.open_details(None, tr("Wszystkie informacje")), "menu_advanced", None),
             (tr("Otwórz wersję terminalową"), self.open_terminal, "menu_terminal", None),
             (None, None, None, None),
+            (None, self.startup.fill, None, None),
             (tr("English"), self.switch_language, "menu_language", None),
             (tr("O programie"), self.about, "app", None),
+            (None, None, None, None),
+            (tr("Zakończ program"), self.leave, "", None),
         ):
             if text is None:
-                menu.addSeparator()
+                action(menu) if action else menu.addSeparator()
                 continue
             # Rozmiar ikon w menu ustala styl pulpitu. Bez pliku zostaje sam tekst.
-            entry = QAction(self.icons.own(icon), text, menu)
+            entry = QAction(self.icons.own(icon), text, menu) if icon else QAction(text, menu)
             entry.triggered.connect(lambda _=False, run=action: run())
             if shortcut:
                 entry.setShortcut(QKeySequence(shortcut))
@@ -382,6 +405,7 @@ class Window(QMainWindow):
             self.rows.addWidget(row)
         if self.pages.currentWidget() in self.lists():
             self.pages.currentWidget().fill(self.shown())
+        self.sync_tray()
 
     def use_items(self, items: list[checks.Item]) -> None:
         self.items = items
@@ -441,6 +465,7 @@ class Window(QMainWindow):
         self.busy, self.scan_start, self.cleared_note = True, time.time(), ""
         self.health.refresh_action()
         self.status.setText(tr("Sprawdzam stan systemu..."))
+        self.sync_tray()
         self.task = CheckTask()  # referencja, zeby sygnaly przezyly do konca
         self.task.signals.done.connect(self.check_done)
         self.task.signals.step.connect(self.check_step)
@@ -454,9 +479,47 @@ class Window(QMainWindow):
         if items is None:
             self.status.setText(tr("Nie udało się sprawdzić stanu: {}", error))
             self.health.refresh_action()
+            self.sync_tray()
             return
         self.items = items
         self.status.setText(tr("Sprawdzono: {}", time.strftime("%H:%M")))
+        self.show_items()
+
+    def show_checked(self) -> None:
+        """Data ostatniej pelnej kontroli, takze tej, ktora zrobil timer."""
+        kernel = simple.by_key(self.items).get("kernel")
+        if kernel:
+            self.status.setText(tr("Sprawdzono: {}", status.when(kernel.checked_at)))
+
+    def first_check(self) -> None:
+        """Start w tle: siec miala czas wstac, a timer mogl juz wszystko sprawdzic."""
+        kernel = simple.by_key(self.items).get("kernel")
+        if kernel is None or time.time() - kernel.checked_at > FRESH or status.current(self.items).icon == "tray_unknown":
+            self.refresh()
+
+    def follow(self) -> None:
+        """Okno widzi wyniki timera bez wlasnego odpytywania sieci."""
+        folder = state.cache_dir()
+        try:
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError:
+            return
+        self.reload_timer = QTimer(self)
+        self.reload_timer.setSingleShot(True)
+        self.reload_timer.setInterval(500)
+        self.reload_timer.timeout.connect(self.reload)
+        self.watcher = QFileSystemWatcher([str(folder)], self)
+        self.watcher.directoryChanged.connect(lambda _path: self.reload_timer.start())
+
+    def reload(self) -> None:
+        if self.busy or self.clearing:
+            return  # zaraz przyjdzie wlasny wynik
+        shown = simple.by_key(self.items)
+        fresh = [i for i in state.load() if i.lang == i18n.language()]
+        if not any(i.key not in shown or i.checked_at > shown[i.key].checked_at for i in fresh):
+            return
+        self.items = fresh
+        self.show_checked()
         self.show_items()
 
     def switch_language(self) -> None:
@@ -465,7 +528,11 @@ class Window(QMainWindow):
             return
         i18n.choose("pl" if i18n.language() == "en" else "en")
         self.items = []
+        self.startup.build()
         self.build()
+        if self.tray is not None:
+            self.tray.translate()
+            self.connect_tray()
         self.show_items()
         self.refresh()
 
@@ -585,23 +652,119 @@ class Window(QMainWindow):
         theme.recolor(self)
         self.switch.sync()
 
+    # ------------------------------------------------- zasobnik i konczenie pracy
+    def job(self) -> str:
+        """Co wlasnie trwa, jednym zdaniem; pusty tekst = nic."""
+        for view in (self.updater, self.restorer, self.spacer):
+            if view.working if view is self.updater else view.busy:
+                return view.work_text.text().splitlines()[0] if view.work_text.text() else tr("Pracuję...")
+        return tr("Czyszczę statusy...") if self.clearing else tr("Sprawdzam stan systemu...") if self.busy else ""
+
+    def deleting(self) -> bool:
+        return self.restorer.deleting or self.spacer.deleting
+
+    def sync_tray(self) -> None:
+        if self.tray is not None:
+            self.tray.sync()
+
+    def use_tray(self) -> None:
+        self.tray = Tray(self, self.icons)
+        self.connect_tray()
+        self.tray.start()
+
+    def connect_tray(self) -> None:
+        """Ekrany powstaja od nowa przy zmianie jezyka, wiec i polaczenia."""
+        self.updater.finished.connect(lambda _fresh: self.tray.updated())
+        self.restorer.made.connect(self.tray.point_made)
+
+    def reveal(self, page: str = "") -> None:
+        """Pokazuje okno; page otwiera ekran, ale nigdy nie przerywa trwajacej pracy."""
+        idle = not (self.updater.working or self.restorer.busy or self.spacer.busy)
+        if page and idle:
+            for card in simple.cards(self.items):
+                if card.icon == page:
+                    self.open_card(card)
+        self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.sync_tray()
+
+    def called(self, version: str, token: str) -> None:
+        """Drugie uruchomienie programu: zamiast niego pokazuje sie to okno."""
+        if version != __version__ and not self.job() and os.access(autostart.LAUNCHER, os.X_OK):
+            self.restart = ["gui"]  # w tle dziala jeszcze wersja sprzed instalacji
+            self.leave()
+            return
+        if token:
+            os.environ["XDG_ACTIVATION_TOKEN"] = token  # Wayland wypuszcza okno na wierzch tylko z zetonem
+        self.reveal()
+
+    def leave(self) -> None:
+        """Naprawde konczy program. Aktualizacja i migawka sa osobna usluga, wiec ida dalej; reszta musi sie skonczyc."""
+        if self.deleting() or self.updater.process is not None or self.restorer.process is not None:
+            self.restart = None
+            self.reveal()
+            QMessageBox.information(self, "Arch Cleaner", tr("Trwa rozpoczęta operacja. Zakończ program, gdy się skończy."))
+            return
+        self.leaving = True
+        QApplication.quit()
+
     def closeEvent(self, event) -> None:  # noqa: N802 — nazwa z Qt
+        if self.leaving:
+            event.accept()
+            return
+        if self.tray is not None and self.tray.usable:
+            if not self.updater.fresh and not self.job():
+                self.restart = ["gui", "--tray"]  # Python albo Qt sa juz nowe; stary proces nie powinien zostac w tle
+                event.accept()
+                self.leave()
+                return
+            event.ignore()
+            self.hide()
+            self.tray.hidden()
+            return
         # Usuwania nie przerywamy: skrypt i tak je dokonczy, a okno pokaze wynik. Kontrole tylko czytaja.
         if self.restorer.deleting or self.spacer.deleting:
             QMessageBox.information(self, "Arch Cleaner", tr("Trwa usuwanie. Zamknij okno, gdy się skończy."))
             event.ignore()
             return
         event.accept()
+        if self.tray is not None:  # zasobnik zniknal albo nigdy go nie bylo
+            self.leaving = True
+            QTimer.singleShot(0, QApplication.quit)
 
 
-def run() -> int:
+def run(hidden: bool = False) -> int:
+    token = os.environ.get("XDG_ACTIVATION_TOKEN", "")  # Qt zaraz go zabierze
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Arch Cleaner")
     app.setDesktopFileName(APP_ID)  # Wayland: ikona i grupowanie na pasku
+    app.setQuitOnLastWindowClosed(False)  # o koncu decyduje okno: zasobnik moze trzymac program dalej
+    try:
+        single = Single()
+        if not single.first():
+            if hidden or single.call(__version__, token):
+                return 0
+            QMessageBox.warning(None, "Arch Cleaner", tr("Program już działa, ale nie odpowiada. Spróbuj za chwilę."))
+            return 1
+    except OSError as exc:
+        print(f"arch-cleaner: {exc}", file=sys.stderr)  # bez blokady okno i tak ma sie otworzyc
+        single = None
     theme.start()
-    window = Window()
-    window.show()
+    window = Window(hidden)
+    if single is not None:
+        single.asked.connect(window.called)
+    window.follow()
+    window.use_tray()
+    if not hidden:
+        window.show()
     code = app.exec()
-    if window.busy or window.clearing:
+    window.tray.icon.hide()
+    if single is not None:
+        single.release()
+    if window.restart is not None:
+        os.execv(autostart.LAUNCHER, [str(autostart.LAUNCHER), *window.restart])
+    if window.busy or window.clearing or window.startup.saving:
         os._exit(code)  # nie trzymaj procesu przez trwajaca kontrole sieciowa
     return code

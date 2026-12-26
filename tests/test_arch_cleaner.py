@@ -14,10 +14,13 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from arch_cleaner import aur, checks, config, facts, i18n, prefs, restore, services, simple, space, state, update, versions  # noqa: E402
+from arch_cleaner import aur, autostart, checks, config, facts, i18n, prefs, restore, schedule, services, simple, space, state, status, update, versions  # noqa: E402
 from arch_cleaner.checks import ERROR, INFO, OK, UNKNOWN, WARN, Item  # noqa: E402
 
 i18n.use("pl")  # testy sprawdzaja polskie teksty, takze na angielskim systemie
+
+
+FULL = (16, 24, 32, 40, 48, 64, 96, 128, 256, 512)  # w tych rozmiarach jest kazda ikona; 22 px maja tylko ikony zasobnika
 
 
 def fake(**answers):
@@ -881,9 +884,247 @@ class PacnewTest(Temp):
         self.assertEqual(run.call_count, 2)
 
 
+class AutostartTest(Temp):
+    def setUp(self):
+        super().setUp()
+        self.launcher = self.root / "bin/arch-cleaner"
+        self.put("bin/arch-cleaner", "#!/bin/sh\n")
+        self.launcher.chmod(0o755)
+        p = mock.patch.object(autostart, "LAUNCHER", self.launcher)
+        p.start()
+        self.addCleanup(p.stop)
+        self.file = self.root / "config/autostart" / autostart.NAME
+
+    def test_off_by_default_then_on_and_off(self):
+        self.assertEqual(autostart.now(), autostart.Now())
+        autostart.enable()
+        entry = autostart.read(self.file)
+        self.assertEqual((entry["Exec"], entry["TryExec"]), (f"{self.launcher} gui --tray", str(self.launcher)))
+        self.assertEqual((entry["Type"], entry["Terminal"]), ("Application", "false"))
+        self.assertEqual(autostart.now(), autostart.Now(True, None))
+        self.assertEqual([p.name for p in self.file.parent.iterdir()], [autostart.NAME])  # zadnych resztek
+        autostart.enable()  # drugi raz nic nie psuje
+        autostart.disable()
+        self.assertFalse(self.file.exists())
+        autostart.disable()
+        self.assertFalse(autostart.now().on)
+
+    def test_folder_follows_the_standard(self):
+        with mock.patch.dict(os.environ, XDG_CONFIG_HOME=str(self.root / "moje ustawienia")):
+            autostart.enable()
+            self.assertTrue((self.root / "moje ustawienia/autostart" / autostart.NAME).is_file())
+        with mock.patch.dict(os.environ, XDG_CONFIG_HOME="wzgledna", HOME=str(self.root)):
+            self.assertEqual(autostart.folder(), self.root / ".config/autostart")
+
+    def test_shows_what_the_desktop_really_does(self):
+        autostart.enable()
+        text = self.file.read_text()
+        self.file.write_text(text + "Hidden=true\n")  # wylaczone w ustawieniach pulpitu
+        self.assertFalse(autostart.now().on)
+        autostart.enable()
+        self.assertEqual(self.file.read_text(), text)
+        self.launcher.unlink()  # program odinstalowany: TryExec nie pozwoli go uruchomic
+        self.assertFalse(autostart.now().on)
+
+    def test_foreign_entries_are_never_touched(self):
+        self.file.parent.mkdir(parents=True)
+        for name, text in ((autostart.NAME, "[Desktop Entry]\nExec=/usr/local/bin/arch-cleaner gui\n"),
+                           (autostart.NAME, "[Desktop Entry]\nExec=cos innego\n"),
+                           ("moj.desktop", "[Desktop Entry]\nExec=env A=1 arch-cleaner gui\n")):
+            path = self.file.parent / name
+            path.write_text(text)
+            for change in (autostart.enable, autostart.disable):
+                with self.assertRaises(autostart.Blocked):
+                    change()
+            self.assertEqual(path.read_text(), text)
+            self.assertEqual(autostart.now().on, "gui" in text)
+            self.assertEqual([p.name for p in self.file.parent.iterdir()], [name])
+            path.unlink()
+        target = self.root / "cel"
+        target.write_text("wazne")
+        self.file.symlink_to(target)
+        with self.assertRaises(autostart.Blocked):
+            autostart.enable()
+        self.assertEqual((self.file.is_symlink(), target.read_text()), (True, "wazne"))
+
+    def test_errors_are_reported(self):
+        self.launcher.chmod(0o644)
+        with self.assertRaises(autostart.Blocked):
+            autostart.enable()
+        self.assertFalse(self.file.exists())
+        self.launcher.chmod(0o755)
+        self.put("config/autostart", "plik zamiast katalogu")
+        with self.assertRaises(autostart.Blocked):
+            autostart.enable()
+
+
+class ScheduleTest(Temp):
+    """Udaje systemd: czyta zapisany plik po daemon-reload, tak jak prawdziwe."""
+
+    def setUp(self):
+        super().setUp()
+        self.calls, self.every, self.active, self.loaded, self.broken = [], "4h", True, True, ""
+        p = mock.patch.object(checks, "run", self.systemctl)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def systemctl(self, cmd, timeout=60):
+        self.assertEqual(cmd[:2], ["systemctl", "--user"])  # nigdy systemowe uslugi
+        verb = cmd[2]
+        if verb == "show":
+            return 0, (f"LoadState={'loaded' if self.loaded else 'not-found'}\nActiveState={'active' if self.active else 'inactive'}\n"
+                       f"TimersMonotonic={{ OnUnitActiveUSec={self.every} ; next_elapse=1h 2min }}\nTimersMonotonic={{ OnStartupUSec=2min ; next_elapse=2min }}\n"), ""
+        self.calls.append(verb)
+        if verb == self.broken:
+            return 1, "", "nie wyszlo"
+        if verb == "daemon-reload":
+            text = schedule.file().read_text() if schedule.file().exists() else "OnUnitActiveSec=4h"
+            self.every = {"24h": "1d"}.get(new := re.findall(r"OnUnitActiveSec=(\w+)", text)[-1], new)
+        if verb in ("disable", "restart"):
+            self.active = verb == "restart"
+        return 0, "", ""
+
+    def test_choices(self):
+        self.assertEqual(schedule.now(), 4 * 3600)
+        for hours in schedule.HOURS:
+            self.assertEqual(schedule.choose(hours), hours * 3600)
+            self.assertIn(f"[Timer]\nOnUnitActiveSec=\nOnStartupSec=2min\nOnUnitActiveSec={hours}h\n", schedule.file().read_text())
+        self.assertEqual(self.calls[-3:], ["daemon-reload", "enable", "restart"])
+        self.assertEqual(schedule.choose(schedule.NEVER), 0)
+        self.assertEqual(schedule.choose(1), 3600)
+        with self.assertRaises(ValueError):
+            schedule.choose(5)
+
+    def test_failure_restores_the_previous_choice(self):
+        schedule.choose(2)
+        before = schedule.file().read_text()
+        self.broken = "restart"
+        with self.assertRaises(autostart.Blocked):
+            schedule.choose(6)
+        self.assertEqual((schedule.file().read_text(), schedule.now()), (before, 7200))
+
+    def test_no_pretending(self):
+        with mock.patch.object(schedule, "now", lambda: 4 * 3600), self.assertRaises(autostart.Blocked):
+            schedule.choose(1)  # systemd nadal mowi swoje
+        self.loaded = False
+        self.assertIsNone(schedule.now())
+
+    def test_foreign_file_stays(self):
+        schedule.file().parent.mkdir(parents=True)
+        schedule.file().write_text("[Timer]\nOnUnitActiveSec=90min\n")
+        with self.assertRaises(autostart.Blocked):
+            schedule.choose(1)
+        self.assertEqual(schedule.file().read_text(), "[Timer]\nOnUnitActiveSec=90min\n")
+
+    def test_words(self):
+        self.assertEqual([schedule.span(t) for t in ("1h", "1h 30min", "1d", "2min 5s", "1w")], [3600, 5400, 86400, 125, 604800])
+        self.assertEqual(schedule.label(5400), "Własne ustawienie: co 90 min")
+        self.assertEqual(schedule.label(86400), "Raz na dobę")
+
+
+class StatusTest(Temp):
+    NOW = 1_800_000_000.0
+
+    def items(self, *changed, age=60.0):
+        base = {"updates": Item("updates", "a", OK, "x"), "kernel": Item("kernel", "k", OK, "x"), "disk": Item("disk", "d", OK, "x")}
+        for item in changed:
+            base[item.key] = item
+        for item in base.values():
+            item.checked_at = self.NOW - age
+        return list(base.values())
+
+    def see(self, items, job=""):
+        return status.current(items, job, self.NOW, booted=self.NOW - 90000)
+
+    def upd(self, *lines):
+        return Item("updates", "a", WARN, "x", list(lines), len(lines))
+
+    def test_mapping(self):
+        for wanted, *changed in (("tray_ok",), ("tray_updates", self.upd("a 1 -> 2")), ("tray_attention", Item("kernel", "k", WARN, "x")),
+                                 ("tray_error", Item("kernel", "k", ERROR, "x")), ("tray_error", Item("disk", "d", ERROR, "x")),
+                                 ("tray_updates", Item("aur", "a", WARN, "x", ["firefox-bin 1 -> 2"], 1)), ("tray_unknown", Item("updates", "a", UNKNOWN, "x")),
+                                 # zwykle informacje nie sa alarmem
+                                 ("tray_ok", Item("network", "n", WARN, "serwer poza zasięgiem")), ("tray_ok", Item("cache", "c", INFO, "9 GiB")),
+                                 ("tray_ok", Item("aur", "a", OK, "x"))):
+            items = self.items(*changed)
+            self.assertEqual(self.see(items).icon, wanted, changed)
+            self.assertEqual(self.see(items).text, simple.headline(items).title)
+        self.assertEqual(self.see([]).icon, "tray_unknown")
+
+    def test_old_result_is_not_green(self):
+        self.assertEqual(self.see(self.items(age=status.OLD + 1)).icon, "tray_unknown")
+        items = self.items()
+        items[0].checked_at = self.NOW - 7200  # ostatnio nie bylo sieci, zostal poprzedni wynik
+        self.assertEqual((self.see(items).icon, self.see(items).text), ("tray_unknown", "Brak aktualnego wyniku"))
+        restart = self.items(Item("kernel", "k", WARN, "x"))
+        self.assertEqual(status.current(restart, "", self.NOW, booted=self.NOW - 10).icon, "tray_unknown")  # komputer juz wstal od nowa
+
+    def test_work_does_not_hide_an_error(self):
+        self.assertEqual(self.see(self.items(), "Sprawdzam...").icon, "tray_busy")
+        bad = self.see(self.items(Item("disk", "d", ERROR, "x")), "Sprawdzam...")
+        self.assertEqual((bad.icon, bad.text), ("tray_error", "Kończy się miejsce na dysku • Sprawdzam..."))
+
+    def test_tooltip(self):
+        tip = status.tooltip(status.Status("tray_ok", "Wszystko w porządku", "ok", time.time()))
+        self.assertRegex(tip, r"^Arch Cleaner — Wszystko w porządku • Sprawdzono: \d\d:\d\d$")
+        self.assertNotIn("Sprawdzono", status.tooltip(status.Status("tray_unknown", "x")))
+        self.assertRegex(status.when(0), r"^\d\d\.\d\d \d\d:\d\d$")
+
+    def test_news_only_when_new(self):
+        news = status.News()
+        def due(items, hours=0.0):
+            message = news.due(self.see(items), items, self.NOW + hours * 3600)
+            if message:
+                news.accept(message.kind, items, self.NOW + hours * 3600)
+            return message and message.title
+        one, two = self.items(self.upd("a 1 -> 2")), self.items(self.upd("a 1 -> 2", "b 1 -> 2"))
+        kernel = self.items(self.upd("a 1 -> 2", "Ważne: linux", "linux 1 -> 2"))
+        unknown, fine = self.items(Item("updates", "a", UNKNOWN, "x")), self.items()
+        self.assertIsNone(due(fine))
+        self.assertEqual(due(one), "Dostępne aktualizacje: 1")
+        self.assertIsNone(due(one))
+        self.assertIsNone(due(two, 1))  # zwykly pakiet doszedl po godzinie: cisza
+        self.assertIsNone(due(unknown, 2))
+        self.assertIsNone(due(one, 3))  # chwilowy brak sieci niczego nie powtarza
+        news = status.News()  # ponowne uruchomienie tez nie
+        self.assertIsNone(due(one, 4))
+        self.assertIsNone(due(one, 30))  # ta sama lista nie wraca nawet po dobie
+        self.assertTrue(due(two, 30))
+        self.assertTrue(due(kernel, 31))  # wazny pakiet od razu
+        self.assertIsNone(due(kernel, 32))
+        self.assertIsNone(due(fine, 33))
+        self.assertTrue(due(one, 34))  # po powrocie do normy to jest nowa wiadomosc
+        self.assertNotIn("linux", news.path.read_text())
+
+    def test_problem_that_returns_is_news_again(self):
+        news = status.News()
+        disk, one = self.items(Item("disk", "d", ERROR, "x")), self.items(self.upd("a 1 -> 2"))
+        titles = []
+        for items in (one, disk, disk, one, disk):
+            message = news.due(self.see(items), items, self.NOW)
+            if message:
+                news.accept(message.kind, items, self.NOW)
+            titles.append(bool(message))
+        self.assertEqual(titles, [True, True, False, False, True])
+
+    def test_undelivered_news_waits(self):
+        news, one = status.News(), self.items(self.upd("a 1 -> 2"))
+        self.assertTrue(news.due(self.see(one), one, self.NOW))
+        self.assertTrue(news.due(self.see(one), one, self.NOW))
+        self.put("cache/arch-cleaner/notified.json", '{"updates": 5, "aur": [1]}')
+        self.assertEqual(status.News().known, {})
+
+    def test_checks_take_turns(self):
+        with state.turn() as first, state.turn(wait=False) as second:
+            self.assertEqual((first, second), (True, False))
+        with state.turn(wait=False) as again:
+            self.assertTrue(again)
+
+
 class LanguageTest(Temp):
     FILES = [Path(__file__).resolve().parent.parent / p for p in (
-        "arch_cleaner/checks.py", "arch_cleaner/state.py", "arch_cleaner/app.py", "arch_cleaner/__main__.py",
+        "arch_cleaner/checks.py", "arch_cleaner/autostart.py", "arch_cleaner/schedule.py", "arch_cleaner/status.py", "arch_cleaner/tray.py",
+        "arch_cleaner/startup.py", "arch_cleaner/notify.py", "arch_cleaner/single.py", "arch_cleaner/state.py", "arch_cleaner/app.py", "arch_cleaner/__main__.py",
         "arch_cleaner/simple.py", "arch_cleaner/gui.py", "arch_cleaner/update.py", "arch_cleaner/updater.py",
         "arch_cleaner/restore.py", "arch_cleaner/saved.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/usage.py", "arch_cleaner/switch.py", "arch_cleaner/table.py", "arch_cleaner/versions.py", "arch_cleaner/facts.py", "arch_cleaner/services.py", "arch_cleaner/aur.py", "arch_cleaner/theme.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
 
@@ -1833,14 +2074,207 @@ class GuiTest(Temp):
         self.assertEqual(view.mascot.side(), 0)  # ciasno: miejsce dostaja dane
         self.assertGreater(view.disks.verticalScrollBar().maximum(), 0)
 
+    # ------------------------------------------------------------ zasobnik
+    def with_tray(self, there=True):
+        from arch_cleaner import tray
+        self.there, self.told, self.quits = there, [], []
+        for p in (mock.patch.object(tray.Tray, "available", staticmethod(lambda: self.there)),
+                  mock.patch.object(tray.Notifier, "show", lambda *_: False),
+                  mock.patch.object(tray.QSystemTrayIcon, "supportsMessages", staticmethod(lambda: True)),
+                  mock.patch.object(tray.QSystemTrayIcon, "showMessage", lambda _s, title, text, *_: self.told.append(title)),
+                  mock.patch.object(tray.QSystemTrayIcon, "isVisible", lambda _s: True),
+                  mock.patch.object(gui.QApplication, "quit", lambda: self.quits.append(1)),
+                  mock.patch.object(schedule, "now", lambda: 3 * 3600),
+                  mock.patch.object(gui.QMessageBox, "information", lambda *a: self.told.append(a[2]))):
+            p.start()
+            self.addCleanup(p.stop)
+        self.window.use_tray()
+        self.addCleanup(self.window.tray.icon.hide)
+        self.app.processEvents()
+        return self.window.tray
+
+    def test_tray_menu(self):
+        tray = self.with_tray()
+        self.assertEqual([a.text() for a in tray.menu.actions()],
+                         ["Arch Cleaner", "Są aktualizacje: 2", "", "Otwórz Arch Cleaner", "Sprawdź ponownie", "Aktualizacje", "Punkty powrotu", "",
+                          "Uruchamiaj wraz z systemem", "Sprawdzaj aktualizacje", "O programie", "", "Zakończ program"])
+        self.assertEqual([a.isEnabled() for a in tray.menu.actions()][:2], [False, False])
+        self.assertEqual([h for h, a in self.window.startup.every.items() if a.isChecked()], [3])
+        with mock.patch.object(gui.Window, "refresh") as refresh:
+            tray.menu.actions()[5].trigger()
+            refresh.assert_not_called()  # menu tylko otwiera ekran
+        self.assertIs(self.window.pages.currentWidget(), self.window.updates_details)
+        self.assertTrue(self.window.isVisible())
+        self.window.switch_language()
+        self.settle()
+        self.assertEqual(tray.menu.actions()[3].text(), "Open Arch Cleaner")
+        self.assertIn("Updates available: 2", tray.icon.toolTip())
+
+    def test_close_hides_and_quit_quits(self):
+        tray = self.with_tray()
+        self.window.show()
+        self.window.close()
+        self.assertTrue(self.window.isHidden())
+        self.assertEqual(self.quits, [])
+        self.assertIn("Arch Cleaner działa dalej", self.told)
+        self.window.reveal()
+        self.window.close()
+        self.assertEqual(self.told.count("Arch Cleaner działa dalej"), 1)
+        self.window.restorer.process = object()  # czeka na haslo albo usuwa
+        self.window.leave()
+        self.assertEqual((self.quits, self.window.isVisible()), ([], True))
+        self.window.restorer.process = None
+        self.window.leave()
+        self.assertEqual(self.quits, [1])
+        self.window.leaving = False
+        self.assertIsNotNone(tray)
+
+    def test_without_tray_window_comes_back_and_close_ends(self):
+        tray = self.with_tray(there=False)
+        self.window.hide()
+        for _ in range(25):
+            tray.look()
+        self.assertTrue(self.window.isVisible())
+        self.window.close()
+        self.app.processEvents()
+        self.assertEqual(self.quits, [1])
+
+    def test_tray_that_disappears_returns_the_window(self):
+        tray = self.with_tray()
+        tray.looks = 100
+        self.window.hide()
+        self.there = False
+        tray.look()
+        self.assertTrue(self.window.isHidden())  # panel moze sie tylko restartowac
+        tray.look()
+        self.assertTrue(self.window.isVisible())
+
+    def test_new_program_replaces_the_old_one(self):
+        self.with_tray()
+        with mock.patch.object(gui.os, "access", lambda *_: True):
+            self.window.called(gui.__version__, "zeton")
+            self.assertEqual((self.quits, os.environ.pop("XDG_ACTIVATION_TOKEN")), ([], "zeton"))
+            self.window.clearing = True
+            self.window.called("99", "")
+            self.assertEqual(self.quits, [])  # trwa praca: tylko pokazuje okno
+            self.window.clearing = False
+            self.window.called("99", "")
+            self.assertEqual((self.quits, self.window.restart), ([1], ["gui"]))
+        self.window.leaving = False
+
+    def test_timer_result_reaches_the_window(self):
+        tray = self.with_tray()
+        self.window.hide()
+        self.told.clear()
+        fresh = [Item("updates", "Aktualizacje", OK, "ok"), Item("kernel", "k", OK, "x"), Item("disk", "Miejsce", OK, "ok")]
+        for i in fresh:
+            i.checked_at = time.time() + 1
+        state.save(fresh)
+        self.window.reload()
+        self.assertEqual(self.window.big_title.text(), "Wszystko w porządku")
+        self.assertIn("Wszystko w porządku", tray.icon.toolTip())
+        self.assertEqual(self.told, [])  # dobra wiadomosc nie przeszkadza
+        fresh[0] = Item("updates", "Aktualizacje", WARN, "1", ["linux 1 -> 2"], 1, checked_at=time.time() + 2)
+        state.save(fresh)
+        self.window.reload()
+        self.window.reload()
+        tray.sync()
+        self.assertEqual(self.told, ["Dostępne aktualizacje: 1"])
+
+    def test_autostart_box_tells_the_truth(self):
+        self.with_tray()
+        startup, said = self.window.startup, []
+        with mock.patch.object(gui.QMessageBox, "warning", lambda *a: said.append(a[2])), \
+                mock.patch.object(autostart, "LAUNCHER", self.root / "nie-ma"):
+            startup.login.trigger()
+            self.assertFalse(startup.login.isChecked())
+            self.assertIn("install.sh", said[0])
+        self.put("bin/arch-cleaner")
+        (self.root / "bin/arch-cleaner").chmod(0o755)
+        with mock.patch.object(autostart, "LAUNCHER", self.root / "bin/arch-cleaner"):
+            startup.login.trigger()
+            self.assertTrue(startup.login.isChecked() and autostart.now().on)
+            startup.login.trigger()
+            self.assertFalse(startup.login.isChecked() or autostart.now().on)
+
+    def test_frequency_choice(self):
+        self.with_tray()
+        startup, chosen, said = self.window.startup, [], []
+        def choose(hours):
+            chosen.append(hours)
+            if hours == 6:
+                raise autostart.Blocked("nie wyszlo")
+            return hours * 3600
+        with mock.patch.object(schedule, "choose", choose), mock.patch.object(gui.QMessageBox, "warning", lambda *a: said.append(a[2])):
+            for hours in (2, 6):
+                startup.every[hours].trigger()
+                end = time.time() + 5
+                while startup.saving and time.time() < end:
+                    self.app.processEvents()
+        self.assertEqual((chosen, said), ([2, 6], ["nie wyszlo"]))
+        self.assertTrue(startup.every[3].isChecked())  # to, co mowi systemd, a nie to, co kliknieto
+
+    def test_tray_pictures(self):
+        for name in {*status.ICONS.values(), "tray_busy"}:
+            for size in (16, 22, 24, 32, 48, 64, 96):
+                image = QImage(str(icons.ASSETS / f"icons/{size}/{name}.png"))
+                self.assertEqual((image.width(), image.hasAlphaChannel()), (size, True), (name, size))
+            self.assertFalse(icons.IconManager(self.root).icon(name).isNull())  # bez plikow zostaje ikona zastepcza
+
+    def test_notification_call(self):
+        from arch_cleaner import notify
+        sent = []
+        def run(cmd, timeout=60):
+            sent.append(cmd)
+            return 0, "u 7\n", ""
+        notifier, clicks = notify.Notifier(), []
+        notifier.clicked.connect(lambda: clicks.append(1))
+        with mock.patch.object(checks, "run", run):
+            self.assertTrue(notifier.show("Tytuł", "Treść", self.root / "nie-ma.png"))
+            self.assertTrue(notifier.show("Tytuł", "Treść", self.root / "nie-ma.png"))
+        self.assertEqual([c[c.index("Arch Cleaner") + 1] for c in sent], ["0", "7"])  # drugie zastepuje pierwsze
+        for number, action, wanted in ((8, "default", 0), (7, "inna", 0), (7, "default", 1)):
+            notifier.ActionInvoked(mock.Mock(arguments=lambda n=number, a=action: [n, a]))
+            self.assertEqual(len(clicks), wanted)
+        with mock.patch.object(checks, "run", lambda *a, **k: (127, "", "brak")):
+            self.assertFalse(notifier.show("a", "b", self.root))
+
+    def test_one_window(self):
+        from arch_cleaner.single import Single
+        with mock.patch.dict(os.environ, XDG_RUNTIME_DIR=str(self.root)):
+            first, second, asked = Single(), Single(), []
+            self.assertTrue(first.first())
+            self.assertFalse(second.first())
+            first.asked.connect(lambda *a: asked.append(a))
+            import threading
+            answers = []
+            def call(*args):
+                answers.append(second.call(*args))
+            for args, wanted in ((("1.2-beta3", "zeton-1"), ("1.2-beta3", "zeton-1")), (("1", "zly zeton\n"), ("1", ""))):
+                job = threading.Thread(target=call, args=args)
+                job.start()
+                while job.is_alive():
+                    self.app.processEvents()
+                self.assertEqual(asked[-1], wanted)
+            job = threading.Thread(target=call, args=("1; rm -rf /", "", 0.5))  # nic poza prosba o okno
+            job.start()
+            while job.is_alive():
+                self.app.processEvents()
+            self.assertEqual((answers, len(asked)), ([True, True, False], 2))
+            first.release()
+            self.assertTrue(second.first())
+            second.release()
+
     def test_more_menu(self):
         def texts():
             return [(a.text(), a.isSeparator(), a.icon().isNull()) for a in self.window.menu_button.menu().actions()]
-        names = ["Sprawdź ponownie", "Tryb zaawansowany", "Otwórz wersję terminalową", "", "English", "O programie"]
-        self.assertEqual(texts(), [(n, not n, not n) for n in names])
+        names = ["Sprawdź ponownie", "Tryb zaawansowany", "Otwórz wersję terminalową", "", "Uruchamiaj wraz z systemem", "Sprawdzaj aktualizacje",
+                 "English", "O programie", "", "Zakończ program"]
+        plain = ("", "Uruchamiaj wraz z systemem", "Zakończ program")
+        self.assertEqual(texts(), [(n, not n, n in plain) for n in names])
         self.assertFalse(self.window.menu_button.icon().isNull())
         self.assertEqual(self.window.menu_button.text(), "Więcej")
-        for n, method in ((0, "refresh"), (1, "open_details"), (2, "open_terminal"), (4, "switch_language"), (5, "about")):
+        for n, method in ((0, "refresh"), (1, "open_details"), (2, "open_terminal"), (6, "switch_language"), (7, "about"), (9, "leave")):
             with mock.patch.object(gui.Window, method) as called:
                 self.window.menu_button.setMenu(self.window.make_menu())
                 action = self.window.menu_button.menu().actions()[n]
@@ -1852,6 +2286,7 @@ class GuiTest(Temp):
                 called.assert_called_once()
         self.assertEqual(self.window.make_menu().actions()[0].shortcut(), gui.QKeySequence(gui.QKeySequence.Refresh))
         self.window.icons = icons.IconManager(self.root)  # bez plikow zostaje tekst, a akcje dzialaja
+        self.window.startup.icons = self.window.icons
         self.window.menu_button.setMenu(self.window.make_menu())
         self.assertEqual(texts(), [(n, not n, True) for n in names])
         self.assertTrue(all(a.isEnabled() for a in self.window.menu_button.menu().actions()))
@@ -2787,7 +3222,7 @@ class GuiTest(Temp):
 
     def test_every_picture_is_there(self):
         for name in ("app", *icons.SECTIONS):
-            for size in icons.SIZES:
+            for size in FULL:
                 image = QImage(str(icons.ASSETS / f"icons/{size}/{name}.png"))
                 self.assertEqual((image.width(), image.height(), image.hasAlphaChannel()), (size, size, True), (name, size))
         self.assertEqual(self.window.icons.mascot(260, 2.0).deviceIndependentSize().toSize(), QSize(260, 260))
@@ -2809,7 +3244,7 @@ class GuiTest(Temp):
 
     def test_state_icons_are_complete(self):
         for name in ("state_ok", "state_updates", "state_attention", "state_error", "state_unknown", "state_restart"):
-            for size in icons.SIZES:
+            for size in FULL:
                 image = QImage(str(icons.ASSETS / f"icons/{size}/{name}.png"))
                 self.assertEqual((image.width(), image.height(), image.hasAlphaChannel()), (size, size, True), (name, size))
                 self.assertEqual(image.pixelColor(0, 0).alpha(), 0, (name, size))

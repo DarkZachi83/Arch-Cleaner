@@ -9,7 +9,7 @@ from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QStyle, QWidget
 
 ASSETS = Path(__file__).with_name("assets")
-SIZES = (16, 24, 32, 40, 48, 64, 96, 128, 256, 512)
+SIZES = (16, 22, 24, 32, 40, 48, 64, 96, 128, 256, 512)
 SECTIONS = ("updates", "free_space", "restore_points", "system_health")
 
 # nazwa -> (ikona z motywu pulpitu, ikona wbudowana w Qt), gdy nie ma wlasnego pliku
@@ -47,7 +47,8 @@ FALLBACK = {
     "back": ("go-previous", QStyle.SP_ArrowBack),
 }
 # Gdyby zabraklo pliku z ikona restartu, zastapi ja nasza ikona "wymagana uwaga".
-SHARED = {"state_restart": "state_attention"}
+SHARED = {"state_restart": "state_attention", "tray_ok": "state_ok", "tray_updates": "state_updates", "tray_busy": "state_info",
+          "tray_attention": "state_attention", "tray_error": "state_error", "tray_unknown": "state_unknown"}
 
 
 class IconManager:
@@ -79,7 +80,7 @@ class IconManager:
             self.cache[name] = found
             return found
         # Ikon z motywu nie zapamietujemy, bo motyw moze sie zmienic w trakcie pracy.
-        theme, builtin = FALLBACK.get(name, ("", QStyle.SP_FileIcon))
+        theme, builtin = FALLBACK.get(name) or FALLBACK.get(SHARED.get(name, ""), ("", QStyle.SP_FileIcon))
         found = QIcon.fromTheme(theme)
         return found if not found.isNull() else QApplication.style().standardIcon(builtin)
 

@@ -16,6 +16,8 @@
   `snapshot_create`, `snapshot_saved` at 24–96 px and one mascot / ikony i jedna maskotka
 - `source/menu_icons_sheet.png`, `advanced_scholar.png` – the "More" menu and advanced mode set / zestaw „Więcej” i tryb zaawansowany;
   `menu_*` icons at 16–64 px and one mascot / ikony i jedna maskotka
+- `source/tray_icon_sheet.png`, `tray_*.png` – icons next to the clock / ikony przy zegarze; `tray_*` at 16–96 px, incl. 22 px for Plasma /
+  w tym 22 px dla Plasmy
 - `../arch_cleaner/assets/mascot/archibald.png` – the mascot scaled to 512 px / maskotka pomniejszona do 512 px
 
 To replace or add an icon, save it under the same name in every size folder (16–512 px, RGBA). State icons: `state_ok`, `state_updates`, `state_attention`, `state_error`, `state_unknown`,

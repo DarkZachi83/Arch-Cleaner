@@ -108,6 +108,11 @@ CONFIG
   rm -f -- "$tmp"
 fi
 
+# Kto wylaczyl okresowe sprawdzanie, ten po aktualizacji programu nadal ma je wylaczone.
+keep_off=0
+if [[ -e /usr/local/lib/systemd/user/arch-cleaner-check.timer \
+      && "$(systemctl --user is-enabled arch-cleaner-check.timer 2>/dev/null || true)" == disabled ]]; then keep_off=1; fi
+
 sudo install -d -m 755 "$LIB"
 sudo rm -rf -- /usr/local/lib/arch-cleaner/arch_cleaner   # tylko poprzednia wersja programu
 sudo install -d -m 755 "$LIB/arch_cleaner"
@@ -168,7 +173,7 @@ if pacman -Q pyside6 >/dev/null 2>&1; then sudo install -Dm 644 desktop/arch-cle
 elif [[ -e "$DESKTOP" ]]; then sudo rm -f -- "$DESKTOP"; fi
 
 systemctl --user daemon-reload
-systemctl --user enable --now arch-cleaner-check.timer
+(( keep_off )) || systemctl --user enable --now arch-cleaner-check.timer
 
 # ------------------------------------------------------------- powiadomienie
 shell="$(getent passwd "$(id -un)" | cut -d: -f7)"; shell="${shell##*/}"

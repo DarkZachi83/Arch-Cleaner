@@ -16,7 +16,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("command", nargs="?", choices=("gui", "status", "check", "aur"),
                         help=tr("gui: okno graficzne; status: wypisz stan; check: odśwież stan po cichu (dla timera); aur: zaktualizuj AUR; bez polecenia: wersja terminalowa"))
     parser.add_argument("--lang", choices=i18n.LANGUAGES, help=tr("język programu, zapamiętywany"))
+    parser.add_argument("--tray", action="store_true", help=tr("z poleceniem gui: start w tle, z ikoną w zasobniku"))
     args = parser.parse_args(argv)
+    if args.tray and args.command != "gui":
+        parser.error(tr("--tray działa tylko z poleceniem gui"))
     if args.lang:
         i18n.choose(args.lang)
 
@@ -26,12 +29,14 @@ def main(argv: list[str] | None = None) -> int:
         except ImportError as exc:
             print(tr("Okno graficzne niedostępne ({}).\nZainstaluj: sudo pacman -S pyside6", exc), file=sys.stderr)
             return 1
-        return gui.run()
+        return gui.run(args.tray)
     if args.command == "aur":
         from . import aur
         return aur.run()
     if args.command == "check":
-        state.save(checks.collect())
+        with state.turn(wait=False) as mine:
+            if mine:  # inaczej okno wlasnie robi to samo
+                state.save(checks.collect())
         return 0
     if args.command == "status":
         marks = {checks.OK: "✓", checks.INFO: "•", checks.WARN: "!", checks.ERROR: "✗"}

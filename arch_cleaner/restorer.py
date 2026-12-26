@@ -55,6 +55,7 @@ class PointTable(ChoiceTable):
 class RestoreView(QWidget):
     back = Signal()
     changed = Signal(object)  # nowa lista wszystkich pozycji stanu
+    made = Signal(object)  # wynik tworzenia migawki: restore.Saved albo None
 
     def __init__(self, icons: IconManager) -> None:
         super().__init__()
@@ -314,8 +315,10 @@ class RestoreView(QWidget):
         else:  # nie wiadomo, co teraz jest na liscie; trzeba ja odczytac od nowa
             self.loaded = False
             self.intro.setText(self.first_text)
-        self.saved.show_saved(restore.saved(progress))
+        result = restore.saved(progress)
+        self.saved.show_saved(result)
         self.sync()
+        self.made.emit(result)
 
     def main_action(self) -> None:
         if self.busy:

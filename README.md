@@ -86,6 +86,23 @@ consent and password, makes a backup and a restore point, and then installs. AUR
 
 <p align="center"><img src="docs/img/gui-health-en.png" width="620" alt="Computer health: kernel and drivers, all good, with Archibald holding a green shield"></p>
 
+- **In the background:** **More → Start at login** (off by default) starts the program next to the clock when you log in.
+  **More → Check for updates** sets how often to look for new versions: from every hour to once a day, or only when the program
+  starts. Time in sleep does not count. Closing the window hides it next to the clock; **Quit** really ends the program.
+  In the background it only reads: it never installs, deletes or asks for a password.
+
+| Icon next to the clock | Meaning |
+|---|---|
+| green shield | everything is fine |
+| gold arrow | updates are available, or an important AUR app needs one |
+| blue hourglass | a check or an operation is running |
+| orange crystal | restart needed |
+| red cracked crystal | serious: don't restart, or the disk is almost full; the hourglass never covers it |
+| grey orb | no up-to-date result, e.g. no internet or a check older than 26 hours |
+
+  A notification comes only for something new: first updates, an important package (kernel, drivers), a restart, a serious problem,
+  or the result of something you started. Ordinary new versions remind you at most once a day.
+
 ### Quick start
 
 It works on Arch Linux, EndeavourOS and CachyOS. On other Arch-based systems the installer warns you first.
@@ -179,6 +196,10 @@ python -m unittest discover -s tests     # window tests run when python-textual 
 - `arch_cleaner/services.py` – desktop apps that ended with an error: recognising them and clearing their states
 - `arch_cleaner/icons.py`, `theme.py` – the only places that know the icons and colours
 - `arch_cleaner/aur.py` – the AUR update in a terminal (`arch-cleaner aur`)
+- `arch_cleaner/tray.py`, `status.py`, `notify.py` – the tray icon, what it shows, and notifications
+- `arch_cleaner/autostart.py`, `schedule.py`, `startup.py` – start at login (`~/.config/autostart/arch-cleaner-gui.desktop`) and how often
+  the timer checks (`~/.config/systemd/user/arch-cleaner-check.timer.d/frequency.conf`); both are files of your account
+- `arch_cleaner/single.py` – one window per session; a second start shows the first one
 - `arch_cleaner/table.py` – the table with checkboxes, shared by restore points and packages
 - `arch_cleaner/switch.py` – the light and dark mode switch
 - `arch_cleaner/prefs.py` – your choices: language and mode, in `~/.config/arch-cleaner/config.json`
@@ -281,6 +302,23 @@ i hasło, robi kopię i punkt powrotu, a potem instaluje. AUR, Flatpak i pliki `
 
 <p align="center"><img src="docs/img/gui-health.png" width="620" alt="Zdrowie komputera: kernel i sterowniki, stan prawidłowy, Archibald z zieloną tarczą"></p>
 
+- **Praca w tle:** **Więcej → Uruchamiaj wraz z systemem** (na początku wyłączone) uruchamia program przy zegarze, gdy się zalogujesz.
+  **Więcej → Sprawdzaj aktualizacje** ustawia, jak często szukać nowych wersji: od co godzinę do raz na dobę albo tylko po starcie
+  programu. Czas uśpienia się nie liczy. Zamknięcie okna chowa je przy zegarze, a **Zakończ program** naprawdę go kończy.
+  W tle program tylko czyta: niczego nie instaluje, nie usuwa i nie pyta o hasło.
+
+| Ikona przy zegarze | Znaczenie |
+|---|---|
+| zielona tarcza | wszystko w porządku |
+| złota strzałka | są aktualizacje albo czeka ważny program z AUR |
+| niebieska klepsydra | trwa sprawdzanie lub operacja |
+| pomarańczowy kryształ | potrzebny restart |
+| czerwony pęknięty kryształ | poważne: nie uruchamiaj ponownie albo kończy się miejsce; klepsydra go nie zasłania |
+| szara kula | brak aktualnego wyniku, np. bez internetu albo gdy sprawdzenie ma ponad 26 godzin |
+
+  Powiadomienie przychodzi tylko o czymś nowym: pierwsze aktualizacje, ważny pakiet (kernel, sterowniki), restart, poważny problem
+  albo wynik tego, co sam uruchomiłeś. Zwykłe nowe wersje przypominają o sobie najwyżej raz na dobę.
+
 ### Szybki start
 
 Działa na Arch Linux, EndeavourOS i CachyOS. Na innych systemach opartych na Archu instalator najpierw ostrzeże.
@@ -374,6 +412,10 @@ python -m unittest discover -s tests     # testy okna działają, gdy jest pytho
 - `arch_cleaner/services.py` – aplikacje z pulpitu zakończone błędem: rozpoznawanie i czyszczenie ich statusów
 - `arch_cleaner/icons.py`, `theme.py` – jedyne miejsca, które znają ikony i kolory
 - `arch_cleaner/aur.py` – aktualizacja AUR w terminalu (`arch-cleaner aur`)
+- `arch_cleaner/tray.py`, `status.py`, `notify.py` – ikona w zasobniku, to, co pokazuje, i powiadomienia
+- `arch_cleaner/autostart.py`, `schedule.py`, `startup.py` – start po zalogowaniu (`~/.config/autostart/arch-cleaner-gui.desktop`)
+  i częstotliwość timera (`~/.config/systemd/user/arch-cleaner-check.timer.d/frequency.conf`); oba pliki należą do Twojego konta
+- `arch_cleaner/single.py` – jedno okno na sesję; drugie uruchomienie pokazuje pierwsze
 - `arch_cleaner/table.py` – tabela z kratkami, wspólna dla punktów powrotu i pakietów
 - `arch_cleaner/switch.py` – przełącznik trybu jasnego i ciemnego
 - `arch_cleaner/prefs.py` – Twoje wybory: język i tryb, w `~/.config/arch-cleaner/config.json`

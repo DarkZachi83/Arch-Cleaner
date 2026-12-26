@@ -85,6 +85,7 @@ class UpdateView(QWidget):
         self.picture = ""  # maskotka, ktora jest teraz na ekranie pracy
         self.quiet_since = 0.0
         self.stamp = runtime_stamp()
+        self.fresh = True  # False: aktualizacja podmienila Pythona albo Qt pod tym programem
         self.process: QProcess | None = None
         self.timer = QTimer(self)
         self.timer.setInterval(300)

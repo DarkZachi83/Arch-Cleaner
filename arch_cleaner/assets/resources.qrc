@@ -256,5 +256,47 @@
     <file>mascot/snapshot_saving.png</file>
     <file>mascot/updates_ready.png</file>
     <file>mascot/updates_waiting.png</file>
+    <file>icons/16/tray_attention.png</file>
+    <file>icons/16/tray_busy.png</file>
+    <file>icons/16/tray_error.png</file>
+    <file>icons/16/tray_ok.png</file>
+    <file>icons/16/tray_unknown.png</file>
+    <file>icons/16/tray_updates.png</file>
+    <file>icons/22/tray_attention.png</file>
+    <file>icons/22/tray_busy.png</file>
+    <file>icons/22/tray_error.png</file>
+    <file>icons/22/tray_ok.png</file>
+    <file>icons/22/tray_unknown.png</file>
+    <file>icons/22/tray_updates.png</file>
+    <file>icons/24/tray_attention.png</file>
+    <file>icons/24/tray_busy.png</file>
+    <file>icons/24/tray_error.png</file>
+    <file>icons/24/tray_ok.png</file>
+    <file>icons/24/tray_unknown.png</file>
+    <file>icons/24/tray_updates.png</file>
+    <file>icons/32/tray_attention.png</file>
+    <file>icons/32/tray_busy.png</file>
+    <file>icons/32/tray_error.png</file>
+    <file>icons/32/tray_ok.png</file>
+    <file>icons/32/tray_unknown.png</file>
+    <file>icons/32/tray_updates.png</file>
+    <file>icons/48/tray_attention.png</file>
+    <file>icons/48/tray_busy.png</file>
+    <file>icons/48/tray_error.png</file>
+    <file>icons/48/tray_ok.png</file>
+    <file>icons/48/tray_unknown.png</file>
+    <file>icons/48/tray_updates.png</file>
+    <file>icons/64/tray_attention.png</file>
+    <file>icons/64/tray_busy.png</file>
+    <file>icons/64/tray_error.png</file>
+    <file>icons/64/tray_ok.png</file>
+    <file>icons/64/tray_unknown.png</file>
+    <file>icons/64/tray_updates.png</file>
+    <file>icons/96/tray_attention.png</file>
+    <file>icons/96/tray_busy.png</file>
+    <file>icons/96/tray_error.png</file>
+    <file>icons/96/tray_ok.png</file>
+    <file>icons/96/tray_unknown.png</file>
+    <file>icons/96/tray_updates.png</file>
   </qresource>
 </RCC>
