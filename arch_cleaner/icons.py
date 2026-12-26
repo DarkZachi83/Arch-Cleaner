@@ -19,6 +19,11 @@ FALLBACK = {
     "free_space": ("user-trash", QStyle.SP_TrashIcon),
     "restore_points": ("document-revert", QStyle.SP_BrowserReload),
     "system_health": ("computer", QStyle.SP_ComputerIcon),
+    "health_kernel": ("cpu", QStyle.SP_ComputerIcon),
+    "health_dkms": ("preferences-system", QStyle.SP_ComputerIcon),
+    "health_services": ("system-run", QStyle.SP_ComputerIcon),
+    "health_pacnew": ("text-x-generic", QStyle.SP_FileIcon),
+    "health_disks": ("drive-harddisk", QStyle.SP_DriveHDIcon),
     "state_ok": ("emblem-ok", QStyle.SP_DialogApplyButton),
     "state_updates": ("system-software-update", QStyle.SP_ArrowUp),
     "state_attention": ("dialog-warning", QStyle.SP_MessageBoxWarning),
@@ -37,6 +42,8 @@ class IconManager:
     def __init__(self, folder: Path = ASSETS) -> None:
         self.folder = folder
         self.cache: dict[str, QIcon] = {}
+        self.pictures: dict[str, QPixmap] = {}  # maskotki w pelnym rozmiarze
+        self.scaled: dict[str, tuple[tuple[int, float], QPixmap]] = {}  # ostatni uzyty rozmiar kazdej z nich
 
     def own(self, name: str) -> QIcon:
         """Ikona z naszych plikow; Qt samo dobiera rozmiar do miejsca i skali ekranu."""
@@ -44,7 +51,8 @@ class IconManager:
         for size in SIZES:
             path = self.folder / "icons" / str(size) / f"{name}.png"
             if path.is_file():
-                found.addFile(str(path), QSize(size, size))
+                for mode in (QIcon.Normal, QIcon.Selected):  # bez przygaszania na zaznaczonym wierszu
+                    found.addFile(str(path), QSize(size, size), mode)
         return found
 
     def icon(self, name: str) -> QIcon:
@@ -61,15 +69,18 @@ class IconManager:
         found = QIcon.fromTheme(theme)
         return found if not found.isNull() else QApplication.style().standardIcon(builtin)
 
-    def mascot(self, size: int, ratio: float = 1.0) -> QPixmap:
-        """Archibald wpisany w kwadrat; pusta grafika, gdy brakuje pliku."""
-        picture = QPixmap(str(self.folder / "mascot" / "archibald.png"))
-        if picture.isNull():
-            return picture
+    def mascot(self, size: int, ratio: float = 1.0, name: str = "archibald") -> QPixmap:
+        """Archibald wpisany w kwadrat; pusta grafika, gdy brakuje pliku albo jest uszkodzony."""
+        if name not in self.pictures:
+            self.pictures[name] = QPixmap(str(self.folder / "mascot" / f"{name}.png"))
+        if self.pictures[name].isNull():
+            return self.pictures[name]
         side = round(size * ratio)
-        picture = picture.scaled(side, side, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        picture.setDevicePixelRatio(ratio)
-        return picture
+        if self.scaled.get(name, (None, None))[0] != (side, ratio):
+            picture = self.pictures[name].scaled(side, side, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            picture.setDevicePixelRatio(ratio)
+            self.scaled[name] = ((side, ratio), picture)
+        return self.scaled[name][1]
 
 
 class IconView(QWidget):

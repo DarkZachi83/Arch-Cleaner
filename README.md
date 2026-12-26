@@ -51,6 +51,9 @@ consent and password, makes a backup and a restore point, and then installs. Oth
 - If pacman has an unusual question, such as a package conflict, the update stops before any change.
 - **Restore points** lists the snapshots and deletes the ones you choose, with the same rules as the terminal: the 2 newest,
   the baseline and other programs' snapshots are protected. You see the exact list and confirm it with your password.
+- **Computer health** shows the kernel, drivers, services, settings files and disks, each with its state in words and an icon.
+
+<p align="center"><img src="docs/img/gui-health-en.png" width="620" alt="Computer health: kernel and drivers, all good, with Archibald holding a green shield"></p>
 
 ### Quick start
 
@@ -137,6 +140,7 @@ python -m unittest discover -s tests     # window tests run when python-textual 
 - `arch_cleaner/gui.py`, `simple.py` – the window (PySide6) and its plain-language texts
 - `arch_cleaner/update.py`, `updater.py`, `vial.py` – updating from the window: logic, screens, progress vial
 - `arch_cleaner/restore.py`, `restorer.py` – restore points in the window: logic, screen
+- `arch_cleaner/health.py` – the "Computer health" screen; it only shows results
 - `arch_cleaner/icons.py`, `theme.py` – the only places that know the icons and colours
 - `arch_cleaner/en.json` – English texts; Polish ones are in the code and serve as keys
 - `scripts/` – the only parts run with `sudo`
@@ -202,6 +206,9 @@ i hasło, robi kopię i punkt powrotu, a potem instaluje. Pozostałe porządki s
 - Gdy pacman ma nietypowe pytanie, np. o konflikt pakietów, aktualizacja zatrzymuje się przed zmianami.
 - **Punkty powrotu** pokazują migawki i usuwają wybrane, na zasadach z terminala: 2 najnowsze, bazowa i migawki innych
   programów są chronione. Widzisz dokładną listę i potwierdzasz ją hasłem.
+- **Zdrowie komputera** pokazuje kernel, sterowniki, usługi, pliki z ustawieniami i dyski, każde ze stanem opisanym słowami i ikoną.
+
+<p align="center"><img src="docs/img/gui-health.png" width="620" alt="Zdrowie komputera: kernel i sterowniki, stan prawidłowy, Archibald z zieloną tarczą"></p>
 
 ### Szybki start
 
@@ -288,6 +295,7 @@ python -m unittest discover -s tests     # testy okna działają, gdy jest pytho
 - `arch_cleaner/gui.py`, `simple.py` – okno (PySide6) i jego teksty zwykłym językiem
 - `arch_cleaner/update.py`, `updater.py`, `vial.py` – aktualizacja z okna: logika, ekrany, fiolka postępu
 - `arch_cleaner/restore.py`, `restorer.py` – punkty powrotu w oknie: logika, ekran
+- `arch_cleaner/health.py` – ekran „Zdrowie komputera”; tylko pokazuje wyniki
 - `arch_cleaner/icons.py`, `theme.py` – jedyne miejsca, które znają ikony i kolory
 - `arch_cleaner/en.json` – teksty angielskie; polskie są w kodzie i służą za klucze
 - `scripts/` – jedyne części uruchamiane przez `sudo`

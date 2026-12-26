@@ -384,6 +384,15 @@ class SimpleTest(unittest.TestCase):
     def head(self, *items):
         return simple.headline(list(items)).title
 
+    def test_health_state(self):
+        def state(level, key="dkms"):
+            found = simple.health_state(Item(key, "", level, ""))
+            return found.icon, found.mascot
+        self.assertEqual(state(WARN, "kernel"), ("state_restart", "health_attention"))
+        self.assertEqual(state(ERROR, "kernel"), ("state_error", "health_error"))
+        for strange in (UNKNOWN, "", "nowy-poziom"):  # nigdy falszywie dobry stan
+            self.assertEqual(state(strange), ("state_unknown", "health_unknown"))
+
     def test_order(self):
         updates = Item("updates", "", WARN, "", count=14)
         reboot, broken = Item("kernel", "", WARN, ""), Item("kernel", "", ERROR, "")
@@ -608,7 +617,7 @@ class LanguageTest(Temp):
     FILES = [Path(__file__).resolve().parent.parent / p for p in (
         "arch_cleaner/checks.py", "arch_cleaner/state.py", "arch_cleaner/app.py", "arch_cleaner/__main__.py",
         "arch_cleaner/simple.py", "arch_cleaner/gui.py", "arch_cleaner/update.py", "arch_cleaner/updater.py",
-        "arch_cleaner/restore.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
+        "arch_cleaner/restore.py", "arch_cleaner/health.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
 
     def setUp(self):
         super().setUp()
@@ -781,6 +790,7 @@ try:
     from arch_cleaner import gui, icons, theme
     from PySide6.QtCore import QSize
     from PySide6.QtGui import QColor, QImage
+    from PySide6.QtTest import QTest
 except ImportError:
     gui = None
 
@@ -825,6 +835,87 @@ class GuiTest(Temp):
         self.assertEqual(w.list.count(), 3)
         w.list.setCurrentRow(1)
         self.assertNotIn("naciśnij", w.view.toPlainText())
+
+    HEALTH = [Item("kernel", "Kernel i sterowniki", OK, "7.3.10", checked_at=1000.0),
+              Item("dkms", "Moduły DKMS", WARN, "1 niezbudowany", ["<b>modul</b>"]),
+              Item("services", "Usługi", ERROR, "awaria", ["cups.service"]), Item("network", "Dyski sieciowe", INFO, "serwer poza zasięgiem"),
+              Item("pacnew", "Pliki .pacnew", UNKNOWN, "nie udało się"), Item("disk", "Miejsce na dyskach", OK, "wystarczy")]
+
+    def open_health(self, items=None):
+        self.window.show()
+        self.window.use_items(items or self.HEALTH)
+        self.window.open_card(next(c for c in simple.cards(self.window.items) if c.icon == "system_health"))
+        self.app.processEvents()
+        return self.window.health
+
+    def test_health_shows_category_state_and_mascot(self):
+        view = self.open_health()
+        self.assertIs(self.window.pages.currentWidget(), view)
+        seen = []
+        for row, item in enumerate(self.HEALTH):
+            view.list.setCurrentRow(row)
+            entry = view.list.item(row)
+            self.assertEqual((entry.text(), view.name.text(), view.summary.text()), (item.title, item.title, item.summary))
+            self.assertEqual(entry.data(gui.Qt.AccessibleTextRole), f"{item.title}: {view.state.text()}")
+            self.assertFalse(entry.icon().isNull())
+            self.assertIn(time.strftime("%d.%m.%Y %H:%M", time.localtime(item.checked_at)), view.view.toPlainText())
+            for line in item.details:
+                self.assertIn(line, view.view.toPlainText())  # tekst, nie HTML
+            seen.append((view.state.text(), entry.data(gui.Qt.UserRole), view.mascot.name))
+        self.assertEqual(seen, [("Stan prawidłowy", "state_ok", "health_ok"), ("Wymaga uwagi", "state_attention", "health_attention"),
+                                ("Wykryto problem", "state_error", "health_error"), ("Nic pilnego", "state_ok", "health_ok"),
+                                ("Brak danych", "state_unknown", "health_unknown"), ("Stan prawidłowy", "state_ok", "health_ok")])
+
+    def test_health_refresh_keeps_category_and_changes_picture(self):
+        view = self.open_health()
+        view.list.setCurrentRow(4)
+        fresh = [Item("pacnew", "Pliki .pacnew", OK, "nic") if i.key == "pacnew" else i for i in self.HEALTH if i.key != "network"]
+        self.window.use_items(fresh)
+        self.assertEqual((view.name.text(), view.mascot.name, view.list.currentRow()), ("Pliki .pacnew", "health_ok", 3))
+
+    def test_health_selection_checks_nothing(self):
+        view = self.open_health()
+        with mock.patch.object(gui.QThreadPool, "globalInstance") as pool, mock.patch.object(checks, "run") as run:
+            QTest.keyClick(view.list, gui.Qt.Key_Down)
+            self.assertEqual(view.name.text(), "Moduły DKMS")
+            pool.assert_not_called()
+            run.assert_not_called()
+
+    def test_health_mascot_gives_way_to_data(self):
+        self.window.resize(720, 570)
+        view = self.open_health([Item("services", "Usługi", ERROR, "awaria", [f"usluga-{n}.service" for n in range(60)])])
+        self.assertFalse(view.list.isVisible())  # jedna pozycja nie potrzebuje listy
+        self.assertEqual(view.mascot.side(), 0)
+        self.assertGreater(view.view.verticalScrollBar().maximum(), 0)
+        self.window.use_items(self.HEALTH)
+        self.app.processEvents()
+        self.assertGreaterEqual(view.mascot.side(), 130)
+
+    def test_health_without_or_with_broken_pictures(self):
+        (self.root / "mascot").mkdir()
+        (self.root / "mascot/health_ok.png").write_text("to nie jest obraz")
+        view = self.open_health()
+        view.icons = view.mascot.icons = view.list.itemDelegate().icons = icons.IconManager(self.root)
+        view.fill(self.HEALTH)
+        for row in range(len(self.HEALTH)):
+            view.list.setCurrentRow(row)
+            self.assertFalse(self.window.grab().isNull())
+        self.assertEqual(view.state.text(), "Stan prawidłowy")
+
+    def test_other_cards_keep_their_screen(self):
+        self.window.use_items(self.HEALTH + [Item("cache", "Cache", INFO, "1 GiB, 2")])
+        self.window.open_card(next(c for c in simple.cards(self.window.items) if c.icon == "free_space"))
+        self.assertIs(self.window.pages.currentWidget(), self.window.details)
+        self.window.open_details(None, "x")
+        self.assertIs(self.window.pages.currentWidget(), self.window.details)
+
+    def test_health_pictures_are_complete(self):
+        for name in {simple.health_icon(k) for k in simple.HEALTH}:
+            for size in (40, 48, 64, 96, 128):
+                image = QImage(str(icons.ASSETS / f"icons/{size}/{name}.png"))
+                self.assertEqual((image.width(), image.height(), image.hasAlphaChannel()), (size, size, True), (name, size))
+        for level in (OK, INFO, WARN, ERROR, UNKNOWN):
+            self.assertFalse(self.window.icons.mascot(200, 1.0, simple.health_state(Item("dkms", "", level, "")).mascot).isNull())
 
     def open_restore(self, answer=None, code=0):
         data = {"keep": 5, "tool": "timeshift-btrfs", "blocked": "", "stray": [], "snapshots": [

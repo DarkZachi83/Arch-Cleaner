@@ -102,6 +102,31 @@ def _health(it: dict[str, Item]) -> Card:
                 max((i.level for i in bad), key=RANK.get), HEALTH)
 
 
+@dataclass
+class HealthState:
+    icon: str    # nazwa dla IconManager
+    label: str
+    mascot: str  # wariant Archibalda
+
+
+def health_state(item: Item) -> HealthState:
+    """Wynik kontroli na ekranie zdrowia. Nieznany poziom nigdy nie udaje dobrego stanu."""
+    if item.key == "kernel" and item.level == WARN:  # jedyne ostrzezenie kernela to czekajacy restart
+        return HealthState("state_restart", tr("Potrzebny restart"), "health_attention")
+    return {
+        OK: HealthState("state_ok", tr("Stan prawidłowy"), "health_ok"),
+        INFO: HealthState("state_ok", tr("Nic pilnego"), "health_ok"),
+        WARN: HealthState("state_attention", tr("Wymaga uwagi"), "health_attention"),
+        ERROR: HealthState("state_error", tr("Wykryto problem"), "health_error"),
+    }.get(item.level, HealthState("state_unknown", tr("Brak danych"), "health_unknown"))
+
+
+def health_icon(key: str) -> str:
+    """Ikona kategorii; dyski sieciowe nie maja wlasnej."""
+    return {"kernel": "health_kernel", "dkms": "health_dkms", "services": "health_services",
+            "pacnew": "health_pacnew", "disk": "health_disks"}.get(key, "system_health")
+
+
 def plain_name(key: str) -> str:
     return {
         "kernel": tr("sterowniki"), "dkms": tr("dodatkowe sterowniki"), "services": tr("programy w tle"),

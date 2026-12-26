@@ -447,6 +447,12 @@
   "Lista zmieniła się od czasu jej wyświetlenia.": "The list has changed since it was shown.",
   "Trwa aktualizacja albo inne usuwanie. Nic nie usunięto.": "An update or another deletion is running. Nothing was deleted.",
   "stary": "old",
-  "jeden z najnowszych": "one of the newest"
+  "jeden z najnowszych": "one of the newest",
+  "Potrzebny restart": "Restart needed",
+  "Stan prawidłowy": "All good",
+  "Nic pilnego": "Nothing urgent",
+  "Wymaga uwagi": "Needs attention",
+  "Wykryto problem": "Problem found",
+  "Brak danych": "No data"
  }
 }
