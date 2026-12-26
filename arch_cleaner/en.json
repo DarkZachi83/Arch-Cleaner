@@ -63,6 +63,10 @@
   "punkt powrotu": [
    "restore point",
    "restore points"
+  ],
+  "plik": [
+   "file",
+   "files"
   ]
  },
  "text": {
@@ -413,7 +417,6 @@
   "Poprzednia aktualizacja właśnie się kończy. Spróbuj za chwilę.": "The previous update is just finishing. Try again in a moment.",
   "{}: pominięto": "{}: skipped",
   "Ich listę wczytasz na ekranie głównym: Punkty powrotu.": "Load their list from the main screen: Restore points.",
-  "Trwa usuwanie punktów powrotu. Zamknij okno, gdy się skończy.": "Restore points are being deleted. Close the window when it is done.",
   "Usun pary potwierdzone w oknie programu": "Delete pairs confirmed in the program window",
   "chroniony: najnowszy": "protected: newest",
   "chroniony: bazowy": "protected: baseline",
@@ -453,6 +456,41 @@
   "Nic pilnego": "Nothing urgent",
   "Wymaga uwagi": "Needs attention",
   "Wykryto problem": "Problem found",
-  "Brak danych": "No data"
+  "Brak danych": "No data",
+  "Trwa usuwanie. Zamknij okno, gdy się skończy.": "Deleting is in progress. Close the window when it is done.",
+  "Razem z nimi zniknęłyby ważne pakiety: {}.": "Important packages would go with them: {}.",
+  "Usuwam {} ({} z {})...": "Removing {} ({} of {})...",
+  "Usunięto programy i dodatki: {}.": "Programs and extras removed: {}.",
+  "Usunięto stare pliki instalacyjne: {}.": "Old package files deleted: {}.",
+  "paccache zakończył się błędem ({}). Szczegóły: {}": "paccache failed ({}). Details: {}",
+  "Nic nie usunięto.": "Nothing was removed.",
+  "kod {}": "code {}",
+  "Szczegóły: {}": "Details: {}",
+  "Zwalnianie miejsca na zlecenie okna Arch Cleaner": "Frees disk space on behalf of the Arch Cleaner window",
+  "Uruchom jako root: sudo {}": "Run as root: sudo {}",
+  "Nieoczekiwany błąd: {}": "Unexpected error: {}",
+  "Stare pliki instalacyjne": "Old package files",
+  "Usuń stare pliki": "Delete old files",
+  "Niepotrzebne programy": "Unneeded programs",
+  "Nie udało się sprawdzić: {}": "Could not check: {}",
+  "Do odzyskania: {} ({}).": "Can be freed: {} ({}).",
+  "Zostanie po {} ostatnie wersje każdego pakietu, żeby było do czego wrócić.": "The last {} versions of each package stay, so there is something to go back to.",
+  "Nie ma czego usuwać. Zostawiam po {} ostatnie wersje każdego pakietu.": "Nothing to delete. The last {} versions of each package are kept.",
+  "Żaden inny program ich nie wymaga, ale możesz ich używać sam, np. w terminalu lub do budowania programów z AUR. Zaznacz tylko to, co na pewno jest zbędne.": "No other program needs them, but you may use them yourself, e.g. in a terminal or to build AUR programs. Select only what you are sure is not needed.",
+  "Nie ma niepotrzebnych programów.": "There are no unneeded programs.",
+  "ważny, zostaje": "important, stays",
+  "Sprawdzam, co można usunąć...": "Checking what can be deleted...",
+  "…i jeszcze {}. Pełna lista jest w szczegółach.": "…and {} more. The full list is in the details.",
+  "Zostanie po {} ostatnie wersje każdego pakietu. System poprosi o hasło.": "The last {} versions of each package stay. The system will ask for your password.",
+  "Usunąć stare pliki instalacyjne ({})?": "Delete old package files ({})?",
+  "Usuwam stare pliki instalacyjne...": "Deleting old package files...",
+  "Sprawdzam, co dokładnie zniknie...": "Checking exactly what would go...",
+  "dodatek, już niepotrzebny": "extra, no longer needed",
+  "Usunąć {}?": "Remove {}?",
+  "Znikną też ich pliki ustawień systemowych. System poprosi o hasło.": "Their system settings files go too. The system will ask for your password.",
+  "Punkty powrotu mogą jeszcze trzymać te pliki. Całe miejsce wróci, gdy znikną starsze.": "Restore points may still hold these files. All the space returns when the older ones are gone.",
+  "Nie było czego usuwać.": "There was nothing to delete.",
+  "pacman zgłosił błąd: {}.": "pacman reported an error: {}.",
+  "Dysk systemowy: {}": "System disk: {}"
  }
 }

@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from arch_cleaner import checks, config, i18n, restore, simple, state, update  # noqa: E402
+from arch_cleaner import checks, config, i18n, restore, simple, space, state, update  # noqa: E402
 from arch_cleaner.checks import ERROR, INFO, OK, UNKNOWN, WARN, Item  # noqa: E402
 
 i18n.use("pl")  # testy sprawdzaja polskie teksty, takze na angielskim systemie
@@ -617,7 +617,7 @@ class LanguageTest(Temp):
     FILES = [Path(__file__).resolve().parent.parent / p for p in (
         "arch_cleaner/checks.py", "arch_cleaner/state.py", "arch_cleaner/app.py", "arch_cleaner/__main__.py",
         "arch_cleaner/simple.py", "arch_cleaner/gui.py", "arch_cleaner/update.py", "arch_cleaner/updater.py",
-        "arch_cleaner/restore.py", "arch_cleaner/health.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
+        "arch_cleaner/restore.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
 
     def setUp(self):
         super().setUp()
@@ -787,12 +787,67 @@ class AppTest(unittest.IsolatedAsyncioTestCase, Temp):
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
-    from arch_cleaner import gui, icons, theme
+    from arch_cleaner import gui, icons, spacer, theme
     from PySide6.QtCore import QSize
     from PySide6.QtGui import QColor, QImage
     from PySide6.QtTest import QTest
 except ImportError:
     gui = None
+
+
+class SpaceTest(Temp):
+    QI = """Name            : gtest\nDescription     : Testy <b>C++</b>\nInstalled Size  : 5.00 MiB\n
+Name            : mesa\nDescription     : Grafika\nInstalled Size  : 90.00 MiB\n"""
+
+    def pacman(self, plan="gtest\ngmock\n", orphans="gtest\nmesa\n", rc=0):
+        def run(cmd, timeout=60):
+            if cmd[0] == "paccache":
+                return 0, "==> finished dry run: 3 candidates (disk space saved: 1.29 GiB)\n", ""
+            return {"-Qdtq": (0, orphans, ""), "-Qi": (0, self.QI, ""), "-Rs": (rc, plan, "error: nie")}[cmd[1]]
+        return mock.patch.object(checks, "run", run)
+
+    def test_dry_run_answers(self):
+        self.assertEqual(space.parse_dry_run("==> finished dry run: 12 candidates (disk space saved: 340.5 MiB)"), (12, "340.5 MiB"))
+        self.assertEqual(space.parse_dry_run("==> no candidate packages found for pruning"), (0, ""))
+        self.assertIsNone(space.parse_dry_run("cos innego"))  # nieznana odpowiedz to nie "nic do usuniecia"
+
+    def test_read(self):
+        with self.pacman(), mock.patch.object(space.config, "load", lambda: config.Config(snapshot_tool="snapper")):
+            found = space.read()
+        self.assertEqual([(p.name, p.size, p.important) for p in found.programs], [("gtest", "5.00 MiB", False), ("mesa", "90.00 MiB", True)])
+        self.assertEqual((found.files, found.files_size, found.keep, found.snapshots), (3, "1.29 GiB", 2, True))
+
+    def test_plan(self):
+        with self.pacman():
+            plan = space.plan(["gtest"])
+        self.assertEqual((plan.extra, plan.error), (["gmock"], ""))
+        self.assertEqual(space.remove_command(plan)[-5:], ["--remove", "gtest", "--plan", "gtest", "gmock"])
+        with self.pacman(plan="gtest\nsystemd\n"):
+            self.assertIn("systemd", space.plan(["gtest"]).error)
+        with self.pacman(rc=1):
+            self.assertIn("nie", space.plan(["gtest"]).error)
+        with self.pacman(plan=""):
+            self.assertTrue(space.plan(["gtest"]).error)
+
+    def test_root_script_refuses(self):
+        spec = importlib.util.spec_from_file_location("arch_space", Path(__file__).resolve().parent.parent / "scripts/arch-space.py")
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+        with self.pacman():
+            self.assertEqual(script.refusal(["gtest"], ["gmock", "gtest"]), "")
+            self.assertTrue(script.refusal(["gtest"], ["gtest"]))            # zniknie wiecej, niz widzial czlowiek
+            self.assertTrue(script.refusal(["vim"], ["vim"]))                # to nie jest osierocony pakiet
+            self.assertTrue(script.refusal(["--nodeps"], ["--nodeps"]))
+        with self.pacman(plan="gtest\nlinux\n"):
+            self.assertIn("linux", script.refusal(["gtest"], ["gtest", "linux"]))
+
+    def test_events(self):
+        work = space.Work()
+        work.feed(b'{"event":"removing","name":"a","number":2,"total":4}\nsmieci\n{"event":"rem')
+        self.assertEqual((work.text, work.percent), ("Usuwam a (2 z 4)...", 25))
+        work.feed(b'oved","count":4}\n{"event":"error","text":"zle"}\n')
+        self.assertEqual((work.result, work.error), ("Usunięto programy i dodatki: 4.", "zle"))
+
 
 
 @unittest.skipUnless(gui, "brak pyside6")
@@ -916,6 +971,76 @@ class GuiTest(Temp):
                 self.assertEqual((image.width(), image.height(), image.hasAlphaChannel()), (size, size, True), (name, size))
         for level in (OK, INFO, WARN, ERROR, UNKNOWN):
             self.assertFalse(self.window.icons.mascot(200, 1.0, simple.health_state(Item("dkms", "", level, "")).mascot).isNull())
+
+    def open_space(self, found=None):
+        self.put("skrypt", "")
+        found = found or space.Space([space.Program("gtest", "5 MiB", "Testy", False), space.Program("mesa", "90 MiB", "x", True)], 3, "1.29 GiB")
+        for p in (mock.patch.object(space, "SCRIPT", str(self.root / "skrypt")), mock.patch.object(space, "read", lambda: found),
+                  mock.patch.object(spacer, "fresh_items", lambda: [Item("orphans", "O", OK, "brak")])):
+            p.start()
+            self.addCleanup(p.stop)
+        self.window.open_card(next(c for c in simple.cards(self.window.items) if c.icon == "free_space"))
+        view = self.window.spacer
+        self.assertIs(self.window.pages.currentWidget(), view)
+        self.wait_space()
+        return view
+
+    def wait_space(self):
+        end = time.time() + 5
+        while self.window.spacer.busy and time.time() < end:
+            self.app.processEvents()
+        self.assertFalse(self.window.spacer.busy)
+
+    def test_space_marks_nothing(self):
+        view = self.open_space()
+        self.assertEqual((view.chosen(), view.remove_button.isEnabled()), ([], False))
+        self.assertFalse(view.list.item(1).flags() & gui.Qt.ItemIsUserCheckable)  # wazny pakiet
+        self.assertIn("1.29 GiB (3 pliki)", view.files_text.text())
+        view.list.item(0).setCheckState(gui.Qt.Checked)
+        self.assertEqual((view.chosen(), view.remove_button.text()), (["gtest"], "Usuń zaznaczone (1)"))
+
+    def test_space_shows_everything_and_needs_agreement(self):
+        view = self.open_space()
+        view.list.item(0).setCheckState(gui.Qt.Checked)
+        asked = []
+        with mock.patch.object(space, "plan", lambda names: space.Plan(names, ["gtest", "gmock"])), \
+             mock.patch.object(view, "ask", lambda *a: asked.append(a)), mock.patch.object(view, "run") as run:
+            view.remove_button.click()
+            self.wait_space()
+            view.files_button.click()
+            run.assert_not_called()
+        self.assertEqual((asked[0][0], "gmock" in asked[0][1][1]), ("Usunąć 2 pakiety?", True))
+        self.assertEqual(len(asked), 2)
+
+    def test_space_plan_error_stops(self):
+        view = self.open_space()
+        view.list.item(0).setCheckState(gui.Qt.Checked)
+        with mock.patch.object(space, "plan", lambda names: space.Plan(names, [], "Zle.")), mock.patch.object(view, "ask") as ask:
+            view.remove_button.click()
+            self.wait_space()
+            ask.assert_not_called()
+        self.assertEqual((view.result.text(), view.chosen()), ("Zle. Nic nie usunięto.", ["gtest"]))
+
+    def test_space_results(self):
+        view = self.open_space()
+        for script, text in (("echo '{\"event\":\"freed\",\"bytes\":1048576}'", "Usunięto stare pliki instalacyjne: 1 MiB."), ("exit 126", "Anulowano"),
+                             ("echo '{\"event\":\"error\",\"text\":\"zle\"}'; exit 1", "zle"), ("echo ala >&2; exit 9", "ala"), ("exit 0", "nie powiodło")):
+            with mock.patch.object(view, "ask", lambda *a: True), mock.patch.object(space, "clean_command", lambda keep: ["sh", "-c", script]):
+                view.files_button.click()
+                with mock.patch.object(gui.QMessageBox, "information"):
+                    self.assertFalse(self.window.close())
+                self.wait_space()
+            self.assertIn(text, view.result.text())
+
+    def test_space_nothing_to_do(self):
+        view = self.open_space(space.Space())
+        self.assertTrue(view.files_button.isHidden() and view.list.isHidden() and not view.remove_button.isEnabled())
+        view.show_free([Item("disk", "D", OK, "", ["/                412.0 GiB wolne z 930.0 GiB"])])
+        self.assertEqual(view.free.text(), "Dysk systemowy: 412.0 GiB wolne z 930.0 GiB")
+        view.show_free([])
+        self.assertTrue(view.free.isHidden())
+        view = self.open_space(space.Space(files_error="brak paccache"))
+        self.assertIn("brak paccache", view.files_text.text())
 
     def open_restore(self, answer=None, code=0):
         data = {"keep": 5, "tool": "timeshift-btrfs", "blocked": "", "stray": [], "snapshots": [

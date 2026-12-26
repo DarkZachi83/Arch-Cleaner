@@ -13,24 +13,21 @@ shown these exact pairs and asked. Progress goes to stdout as JSON lines.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import signal
 import subprocess
 import sys
 from typing import NamedTuple
 
 sys.path.append("/usr/local/lib/arch-cleaner")
-from arch_cleaner import config  # noqa: E402
+from arch_cleaner import background, config  # noqa: E402
 from arch_cleaner.i18n import LANGUAGES, language, tr, use  # noqa: E402
 
 MIN_KEEP = 2  # tylu najnowszych poprawnych par nie da sie usunac zadnym trybem
 CONFIRM = "USUN STARE KOPIE"  # po angielsku tr(CONFIRM)
-LOCK = Path('/run/arch-maintenance.lock')  # ten sam, ktory trzyma aktualizacja
 LOG = Path('/var/log/arch-maintenance/retention.log')
 STAMP = r'\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}'
 TIMESHIFT_RE = re.compile(rf'^\s*\d+\s*>?\s*({STAMP})(?:\s+(.*?))?\s*$')
@@ -250,35 +247,6 @@ def window_delete(source, folder: Path, keep: int, pairs, baseline: str, tool: s
     return code
 
 
-def for_window(source, folder: Path, keep: int, pairs, baseline: str, tool: str) -> int:
-    """Raz rozpoczete usuwanie konczy sie, nawet gdy okno zniknie: wyjscie idzie do logu, sygnaly sa pomijane."""
-    for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        signal.signal(number, signal.SIG_IGN)
-    pipe = os.dup(1)
-
-    def emit(event: str, **data) -> None:
-        try:
-            os.write(pipe, (json.dumps({'event': event, **data}) + '\n').encode())
-        except OSError:
-            pass  # nikt juz nie slucha; praca ma sie dokonczyc
-
-    LOG.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with LOG.open('a') as log, LOCK.open('a') as lock:
-        os.dup2(log.fileno(), 1)
-        os.dup2(log.fileno(), 2)
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            emit('error', text=tr("Trwa aktualizacja albo inne usuwanie. Nic nie usunięto."))
-            return 1
-        try:
-            return window_delete(source, folder, keep, pairs, baseline, tool, emit)
-        except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
-            print(e, flush=True)
-            emit('error', text=tr("[STOP] Nie można odczytać migawek lub kopii: {}", e))
-            return 1
-
-
 def report(snaps: list[Snapshot], folder: Path, keep: int, baseline: str = '') -> int:
     kept, old, skipped = classify(snaps, folder, keep, baseline)
     print(tr("=== RETENCJA MIGAWEK I KOPII /boot (tylko podglad) ==="))
@@ -337,7 +305,8 @@ def main(argv=None):
         if args.apply or args.delete:
             return delete(source, folder, keep, args.delete, cfg.baseline)
         if args.window_delete:
-            return for_window(source, folder, keep, args.window_delete, cfg.baseline, tool)
+            return background.run(LOG, lambda emit: window_delete(source, folder, keep, args.window_delete, cfg.baseline, tool, emit),
+                                  lambda e: tr("[STOP] Nie można odczytać migawek lub kopii: {}", e))
         snaps = source.read()
         if args.json:
             print(json.dumps(as_data(snaps, folder, keep, cfg.baseline, tool)))

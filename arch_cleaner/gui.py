@@ -1,4 +1,4 @@
-"""Okno dla Plasmy i innych pulpitow (PySide6): stan komputera, bezpieczna aktualizacja i punkty powrotu."""
+"""Okno dla Plasmy i innych pulpitow (PySide6): stan komputera, bezpieczna aktualizacja, punkty powrotu i zwalnianie miejsca."""
 
 from __future__ import annotations
 
@@ -16,12 +16,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import __version__, checks, i18n, restore, simple, state, update
+from . import __version__, checks, i18n, restore, simple, space, state, update
 from .health import HealthView
 from .i18n import tr
 from .icons import IconManager, IconView
 from .theme import HeaderPanel, state_color
 from .restorer import RestoreView
+from .spacer import SpaceView
 from .updater import UpdateView, update_in_progress
 
 APP_ID = "arch-cleaner-gui"
@@ -233,6 +234,11 @@ class Window(QMainWindow):
         self.restorer.back.connect(lambda: self.pages.setCurrentWidget(self.home))
         self.restorer.changed.connect(self.use_items)
         self.pages.addWidget(self.restorer)
+        self.spacer = SpaceView(self.icons)
+        self.spacer.back.connect(lambda: self.pages.setCurrentWidget(self.home))
+        self.spacer.details.connect(lambda: self.open_details(simple.SPACE, tr("Zwolnij miejsce")))
+        self.spacer.changed.connect(self.use_items)
+        self.pages.addWidget(self.spacer)
 
     def make_menu(self) -> QMenu:
         menu = QMenu(self)
@@ -320,8 +326,17 @@ class Window(QMainWindow):
         if card.icon == "restore_points" and os.path.exists(restore.SCRIPT):
             self.restorer.open(simple.by_key(self.items).get("snapshots"))
             self.pages.setCurrentWidget(self.restorer)
+        elif card.icon == "free_space" and self.open_space():
+            pass
         else:
             self.open_details(card.keys, card.title)
+
+    def open_space(self) -> bool:
+        if not os.path.exists(space.SCRIPT):
+            return False
+        self.spacer.open(self.items)
+        self.pages.setCurrentWidget(self.spacer)
+        return True
 
     def open_details(self, keys: tuple[str, ...] | None, title: str) -> None:
         self.keys = keys
@@ -376,6 +391,8 @@ class Window(QMainWindow):
         if self.can_update():
             self.updater.open_plan(self.items)
             self.pages.setCurrentWidget(self.updater)
+        elif "cache" in self.head.keys and self.open_space():  # konczy sie miejsce na dysku
+            pass
         elif self.head.keys:
             self.open_details(self.head.keys, self.head.title)
         else:
@@ -404,7 +421,7 @@ class Window(QMainWindow):
         self.show_items()
 
     def switch_language(self) -> None:
-        if self.busy or self.updater.working or self.restorer.process is not None:
+        if self.busy or self.updater.working or self.restorer.process is not None or self.spacer.busy:
             self.status.setText(tr("Poczekaj na koniec sprawdzania."))
             return
         i18n.choose("pl" if i18n.language() == "en" else "en")
@@ -435,8 +452,8 @@ class Window(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802 — nazwa z Qt
         # Usuwania nie przerywamy: skrypt i tak je dokonczy, a okno pokaze wynik. Kontrole tylko czytaja.
-        if self.restorer.deleting:
-            QMessageBox.information(self, "Arch Cleaner", tr("Trwa usuwanie punktów powrotu. Zamknij okno, gdy się skończy."))
+        if self.restorer.deleting or self.spacer.deleting:
+            QMessageBox.information(self, "Arch Cleaner", tr("Trwa usuwanie. Zamknij okno, gdy się skończy."))
             event.ignore()
             return
         event.accept()

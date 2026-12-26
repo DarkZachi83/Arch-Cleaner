@@ -8,6 +8,7 @@ from .checks import ERROR, INFO, OK, UNKNOWN, WARN, Item
 from .i18n import plural, tr
 
 RANK = {OK: 0, INFO: 1, UNKNOWN: 2, WARN: 3, ERROR: 4}
+SPACE = ("disk", "orphans", "cache", "foreign")
 HEALTH = ("kernel", "dkms", "services", "network", "pacnew", "disk")
 
 
@@ -76,8 +77,7 @@ def _space(it: dict[str, Item]) -> Card:
     if "cache" in it and it["cache"].level != UNKNOWN:
         parts.append(tr("Stare pliki instalacyjne: {}", it["cache"].summary.split(",")[0]))
     level = ERROR if it.get("disk") and it["disk"].level == ERROR else INFO if parts else OK
-    return Card("free_space", tr("Zwolnij miejsce"), " • ".join(parts) or tr("Nie ma czego sprzątać"), level,
-                ("disk", "orphans", "cache", "foreign"))
+    return Card("free_space", tr("Zwolnij miejsce"), " • ".join(parts) or tr("Nie ma czego sprzątać"), level, SPACE)
 
 
 def _restore(it: dict[str, Item]) -> Card:

@@ -69,7 +69,7 @@ INFO
 fi
 cat <<INFO
   $(t 'Program:        ' 'Program:        ') /usr/local/bin/arch-cleaner, $LIB
-  $(t 'Skrypty (sudo): ' 'Scripts (sudo): ') /usr/local/sbin: arch-cleaner-update, arch-retention.py, arch-pacnew.py
+  $(t 'Skrypty (sudo): ' 'Scripts (sudo): ') /usr/local/sbin: arch-cleaner-update, arch-retention.py, arch-pacnew.py, arch-space.py
   $(t 'Timer:          ' 'Timer:          ') arch-cleaner-check.timer $(t '(tylko odczyt)' '(read-only)')
 
 INFO
@@ -119,6 +119,7 @@ sudo install -Dm 755 bin/arch-cleaner /usr/local/bin/arch-cleaner
 sudo install -Dm 755 scripts/system-update.sh /usr/local/sbin/arch-cleaner-update
 sudo install -Dm 755 scripts/arch-retention.py /usr/local/sbin/arch-retention.py
 sudo install -Dm 755 scripts/arch-pacnew.py /usr/local/sbin/arch-pacnew.py
+sudo install -Dm 755 scripts/arch-space.py /usr/local/sbin/arch-space.py
 sudo install -Dm 644 -t /usr/local/lib/systemd/user systemd/arch-cleaner-check.{service,timer}
 ICONS=/usr/local/share/icons/hicolor
 sudo rm -f -- "$ICONS/scalable/apps/arch-cleaner.svg"   # szkic z wersji 0.7.0
