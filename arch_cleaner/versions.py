@@ -32,6 +32,11 @@ def summary(item: Item) -> str:
     return tr("Gotowe: {}  •  Odroczone: {}", item.count, held) if held else item.summary
 
 
+def why_waiting(item: Item) -> str:
+    """Odpowiedz na pytanie "czemu nie moge zainstalowac tego od razu?"; pusta, gdy nic nie czeka."""
+    return tr("Programy od innych użytkowników. Czekanie pozwala wykryć błąd lub złośliwą zmianę, dlatego nie można go tu pominąć.") if waiting(item) else ""
+
+
 def blocks(item: Item) -> list[Block]:
     """Tekst i tabele w kolejnosci z wyniku kontroli."""
     if item.key == "flatpak":

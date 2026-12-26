@@ -53,7 +53,7 @@ consent and password, makes a backup and a restore point, and then installs. AUR
 - If pacman has an unusual question, such as a package conflict, the update stops before any change.
 - **Updates** shows the current and new version of every package. AUR packages held back by your own yay rule are listed
   separately, with the age of the new version. The **Update** button opens a terminal: first an optional backup and restore point,
-  then yay or paru with their own questions. It never skips your rule.
+  then yay or paru with their own questions. It never skips your rule, and the window explains why waiting makes sense.
 
 <p align="center"><img src="docs/img/gui-updates-en.png" width="620" alt="AUR updates: three packages held back by the user's rule, with versions and age"></p>
 
@@ -233,7 +233,7 @@ i hasło, robi kopię i punkt powrotu, a potem instaluje. AUR, Flatpak i pliki `
 - Gdy pacman ma nietypowe pytanie, np. o konflikt pakietów, aktualizacja zatrzymuje się przed zmianami.
 - **Aktualizacje** pokazują obecną i nową wersję każdego pakietu. Pakiety AUR, które odkłada Twoja reguła yay, są osobno,
   razem z wiekiem nowej wersji. Przycisk **Zaktualizuj** otwiera terminal: najpierw kopia i punkt powrotu do wyboru,
-  potem yay albo paru z własnymi pytaniami. Twojej reguły nigdy nie omija.
+  potem yay albo paru z własnymi pytaniami. Twojej reguły nigdy nie omija, a okno wyjaśnia, po co jest to czekanie.
 
 <p align="center"><img src="docs/img/gui-updates-pl.png" width="620" alt="Aktualizacje AUR: trzy pakiety odroczone regułą użytkownika, z wersjami i wiekiem"></p>
 

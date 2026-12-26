@@ -303,7 +303,7 @@ class CategoryView(QWidget):
         self.show_action(self.action_of(item))
         when = time.strftime("%d.%m.%Y %H:%M", time.localtime(item.checked_at))
         disks, details = simple.disk_usage(item) if self.bars and item.key == "disk" else ([], item.details)
-        explained = simple.explain(item.key)
+        explained = self.tables and versions.why_waiting(item) or simple.explain(item.key)
         self.intro.setText(explained)
         blocks = versions.blocks(item) if self.tables else []
         if any(isinstance(b, versions.Table) for b in blocks):

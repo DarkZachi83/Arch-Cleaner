@@ -875,6 +875,7 @@ Name            : mesa\nDescription     : Grafika\nInstalled Size  : 90.00 MiB\n
                 state = simple.updates_state(item)
                 self.assertEqual((state.icon, state.mascot), ("state_updates", "updates_ready") if ready else
                                  ("state_info", "updates_waiting") if held else ("state_ok", "health_ok"))
+                self.assertEqual("nie można go tu pominąć" in versions.why_waiting(item), bool(held))
                 if held:
                     self.assertEqual(versions.summary(item), f"Gotowe: {len(ready)}  •  Odroczone: 3")
                     self.assertEqual(tables[-1][1:], (["Pakiet", "Obecna", "Nowa", "Wiek wersji"], [
@@ -1578,6 +1579,9 @@ class GuiTest(Temp):
             refresh.assert_not_called()
         self.assertEqual(seen, [("Dostępne aktualizacje", "updates_ready", [1]), ("Oczekują zgodnie z regułą", "updates_waiting", [3]),
                                 ("Wszystko aktualne", "health_ok", []), ("Stan prawidłowy", "health_ok", [])])
+        view.list.setCurrentRow(1)
+        self.assertEqual(view.intro.text(), versions.why_waiting(self.window.items[1]))  # czemu trzeba czekac
+        view.list.setCurrentRow(3)
         self.assertIn("1970", view.checked.text())  # data kontroli, a nie data aktualizacji
 
     def test_aur_button(self):
