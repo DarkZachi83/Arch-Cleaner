@@ -91,8 +91,12 @@ class InfoTable(PlainTable):
 
     NAME_MIN = 120  # px; ponizej tabela przewija sie w poziomie
 
-    def __init__(self, headers: list[str], rows: list[list[str]]) -> None:
+    def __init__(self, headers: list[str], rows: list[list[str]], whole: bool = False) -> None:
         super().__init__(headers, 28)
+        self.whole = whole
+        if whole:
+            self.horizontalHeader().setMinimumSectionSize(36)
+            self.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)  # inaczej jedna szeroka kolumna by sie nie przewinela
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setTextElideMode(Qt.ElideMiddle)  # pelna nazwa jest w podpowiedzi
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -121,6 +125,8 @@ class InfoTable(PlainTable):
         room = self.viewport().width() - sum(self.needed)
         if room >= 0:
             return [width + room // len(self.needed) for width in self.needed]
+        if self.whole:
+            return self.needed
         name = max(self.needed[0] + room, min(self.needed[0], self.NAME_MIN))
         return [name, *self.needed[1:]]
 

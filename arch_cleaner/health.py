@@ -1,4 +1,4 @@
-"""Lista kategorii i szczegoly: "Zdrowie komputera", "Zwolnij miejsce" i "Aktualizacje" (PySide6). Tylko pokazuje wyniki, niczego nie sprawdza."""
+"""Lista kategorii i szczegoly: "Zdrowie komputera", "Zwolnij miejsce", "Aktualizacje" i tryb zaawansowany (PySide6). Tylko pokazuje wyniki, niczego nie sprawdza."""
 
 from __future__ import annotations
 
@@ -6,23 +6,25 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-from PySide6.QtCore import QRect, QSize, Qt, Signal
-from PySide6.QtGui import QKeySequence, QPainter
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyle,
     QStyledItemDelegate, QStyleOptionViewItem, QTextBrowser, QVBoxLayout, QWidget,
 )
 
-from . import checks, simple, versions
+from . import checks, facts, simple, versions
 from .i18n import tr
 from .icons import IconManager, IconView
 from .table import InfoTable
-from .theme import tint
+from .theme import state_color, tint
 from .usage import DiskList
 
 # px, przed skalowaniem ekranu
 CATEGORY_ICON, STATE_ICON, ROW, HEAD_ICON, GAP = 40, 24, 52, 64, 8
 MASCOT_MIN, MASCOT_MAX = 130, 260  # ponizej minimum rysunek ustepuje miejsca danym
+SMALL_CATEGORY, SMALL_STATE, SMALL_ROW, TITLE_ICON = 26, 18, 32, 28  # zwarta lista trybu zaawansowanego
+LIST_MIN = 150
 MASCOT_SMALL = 84  # pod tabelami, zeby zmiescil sie takze w oknie domyslnej wielkosci
 STATE_ROLE = Qt.UserRole
 
@@ -30,30 +32,62 @@ STATE_ROLE = Qt.UserRole
 class CategoryDelegate(QStyledItemDelegate):
     """Zwykly wiersz listy i druga ikona, stanu, przy prawej krawedzi."""
 
-    def __init__(self, icons: IconManager, parent: QWidget) -> None:
+    def __init__(self, icons: IconManager, parent: QWidget, category: int = CATEGORY_ICON, state: int = STATE_ICON, row: int = ROW) -> None:
         super().__init__(parent)
-        self.icons = icons
+        self.icons, self.category, self.state, self.row = icons, category, state, row
 
     def initStyleOption(self, option: QStyleOptionViewItem, index) -> None:  # noqa: N802 — nazwa z Qt
         super().initStyleOption(option, index)
-        option.decorationSize = QSize(CATEGORY_ICON, CATEGORY_ICON)
+        option.decorationSize = QSize(self.category, self.category)
 
     def sizeHint(self, option: QStyleOptionViewItem, index) -> QSize:  # noqa: N802 — nazwa z Qt
         size = super().sizeHint(option, index)
-        return QSize(size.width() + STATE_ICON + 2 * GAP, max(size.height(), ROW))
+        if index.data(STATE_ROLE) is None:  # naglowek grupy
+            return QSize(size.width(), option.fontMetrics.height() + 10)
+        return QSize(size.width() + self.state + 2 * GAP, max(size.height(), self.row))
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
+        if index.data(STATE_ROLE) is None:
+            self.paint_header(painter, option, index.data())
+            return
         full = QStyleOptionViewItem(option)
         self.initStyleOption(full, index)
         style = full.widget.style()
         # Nazwa nie moze wejsc pod ikone stanu: skroc ja wczesniej, pelna jest w podpowiedzi.
-        room = style.subElementRect(QStyle.SE_ItemViewItemText, full, full.widget).width() - STATE_ICON - 2 * GAP
+        room = style.subElementRect(QStyle.SE_ItemViewItemText, full, full.widget).width() - self.state - 2 * GAP
         full.text = full.fontMetrics.elidedText(full.text, Qt.ElideRight, max(room, 0))
         style.drawControl(QStyle.CE_ItemViewItem, full, painter, full.widget)
-        area = QRect(0, 0, STATE_ICON, STATE_ICON)
+        area = QRect(0, 0, self.state, self.state)
         area.moveCenter(option.rect.center())
         area.moveRight(option.rect.right() - GAP)
         self.icons.icon(index.data(STATE_ROLE)).paint(painter, area)
+
+    @staticmethod
+    def paint_header(painter: QPainter, option: QStyleOptionViewItem, text: str) -> None:
+        painter.save()
+        font = QFont(option.font)
+        font.setBold(True)
+        font.setPointSizeF(font.pointSizeF() * 0.85)
+        painter.setFont(font)
+        painter.setPen(QColor(state_color(checks.UNKNOWN)))
+        area = option.rect.adjusted(GAP, 0, -GAP, -2)
+        painter.drawText(area, Qt.AlignLeft | Qt.AlignBottom, painter.fontMetrics().elidedText(text.upper(), Qt.ElideRight, area.width()))
+        painter.restore()
+
+
+class CategoryList(QListWidget):
+    """Naglowkow grup nie da sie wybrac, ale mysz i klawiatura zawsze je pokaza nad pierwsza pozycja grupy."""
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 — nazwa z Qt
+        rows = [n for n in range(self.count()) if self.item(n).flags() & Qt.ItemIsEnabled]
+        if rows and event.key() in (Qt.Key_Home, Qt.Key_End):
+            self.setCurrentRow(rows[0] if event.key() == Qt.Key_Home else rows[-1])
+        else:
+            super().keyPressEvent(event)
+        above = self.item(self.currentRow() - 1)
+        if above is not None and not above.flags() & Qt.ItemIsEnabled:
+            self.scrollToItem(above)
+            self.scrollToItem(self.currentItem())
 
 
 class ResultText(QTextBrowser):
@@ -108,6 +142,13 @@ class DiskArea(QScrollArea):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         self.disks = DiskList()
         self.setWidget(self.disks)
+        self.disks.installEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 — nazwa z Qt
+        """Nowe paski poznaja swoja wysokosc dopiero po ulozeniu; wtedy trzeba poprosic o miejsce jeszcze raz."""
+        if watched is self.disks and event.type() == QEvent.LayoutRequest:
+            self.updateGeometry()
+        return super().eventFilter(watched, event)
 
     def sizeHint(self) -> QSize:  # noqa: N802 — nazwa z Qt
         return QSize(200, self.disks.sizeHint().height())
@@ -123,7 +164,7 @@ class BlockArea(QScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
 
-    def show_blocks(self, blocks: list[versions.Block]) -> None:
+    def show_blocks(self, blocks: list[versions.Block | facts.Figure]) -> None:
         body = QWidget()
         column = QVBoxLayout(body)
         column.setContentsMargins(0, 0, 0, 0)
@@ -132,14 +173,27 @@ class BlockArea(QScrollArea):
             if isinstance(block, str):
                 column.addWidget(CategoryView.label(block))
                 continue
+            if isinstance(block, facts.Figure):
+                column.addWidget(self.figure(block))
+                continue
             if block.title:
                 column.addWidget(CategoryView.label(block.title, bold=True))
-            table = InfoTable(block.headers, block.rows)
+            table = InfoTable(block.headers, block.rows, block.whole)
             table.setAccessibleName(block.title or block.headers[0])
             column.addWidget(table)
         column.addStretch(1)
         self.setWidget(body)  # poprzednia zawartosc usuwa Qt
         self.updateGeometry()
+
+    @staticmethod
+    def figure(block: facts.Figure) -> QFrame:
+        frame = QFrame()
+        frame.setFrameShape(QFrame.StyledPanel)
+        column = QVBoxLayout(frame)
+        column.setSpacing(0)
+        column.addWidget(CategoryView.label(block.value, bold=True, scale=1.6))
+        column.addWidget(CategoryView.label(block.note))
+        return frame
 
     def sizeHint(self) -> QSize:  # noqa: N802 — nazwa z Qt
         body = self.widget()
@@ -172,10 +226,12 @@ class CategoryView(QWidget):
 
     def __init__(self, icons: IconManager, name: str, state: Callable[[checks.Item], simple.HealthState] = simple.health_state,
                  icon: Callable[[str], str] = simple.health_icon, bars: bool = False, tables: bool = False,
-                 action: Callable[[checks.Item], Action | None] = lambda item: None) -> None:
+                 action: Callable[[checks.Item], Action | None] = lambda item: None, everything: bool = False) -> None:
+        """everything = tryb zaawansowany: wszystkie kategorie w grupach, zwarta lista i kazdy wynik w calosci."""
         super().__init__()
+        self.everything = everything
         self.icons, self.state_of, self.icon_of, self.bars, self.tables, self.action_of = icons, state, icon, bars, tables, action
-        self.items: list[checks.Item] = []
+        self.items: list[checks.Item | None] = []  # wiersze listy; None = naglowek grupy
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 16)
         top = QHBoxLayout()
@@ -184,14 +240,18 @@ class CategoryView(QWidget):
         back.clicked.connect(self.back.emit)
         self.title = self.label(bold=True)
         top.addWidget(back)
+        self.title_icon = IconView(icons.own("menu_advanced"), TITLE_ICON)
+        self.title_icon.hide()
+        top.addWidget(self.title_icon)
         top.addWidget(self.title, 1)
         layout.addLayout(top)
 
-        self.list = QListWidget()
+        sizes = (SMALL_CATEGORY, SMALL_STATE, SMALL_ROW) if everything else (CATEGORY_ICON, STATE_ICON, ROW)
+        self.list = CategoryList()
         self.list.setAccessibleName(name)
-        self.list.setIconSize(QSize(CATEGORY_ICON, CATEGORY_ICON))
+        self.list.setIconSize(QSize(sizes[0], sizes[0]))
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.list.setItemDelegate(CategoryDelegate(icons, self.list))
+        self.list.setItemDelegate(CategoryDelegate(icons, self.list, *sizes))
         self.list.currentRowChanged.connect(self.show_item)
 
         panel = QWidget()
@@ -235,10 +295,11 @@ class CategoryView(QWidget):
         column.addWidget(self.view)
         self.checked = self.label()  # data pod paskami dyskow
         column.addWidget(self.checked)
-        self.mascot = MascotView(icons, MASCOT_SMALL if tables else MASCOT_MIN)
+        self.mascot = MascotView(icons, MASCOT_SMALL if tables or everything else MASCOT_MIN)
         column.addWidget(self.mascot, 1)
 
-        split = QSplitter()
+        self.split = split = QSplitter()
+        self.placed = False  # szerokosc listy ustawiamy raz, potem nalezy do uzytkownika
         split.setChildrenCollapsible(False)
         split.addWidget(self.list)
         split.addWidget(panel)
@@ -262,30 +323,50 @@ class CategoryView(QWidget):
 
     def open(self, items: list[checks.Item], title: str) -> None:
         self.title.setText(title)
+        self.title_icon.setVisible(self.everything and len(items) > 1 and not self.title_icon.shown.isNull())
         self.fill(items)
 
     def fill(self, items: list[checks.Item]) -> None:
         """Nowe wyniki; zaznaczona zostaje ta sama kategoria, nawet gdy zmieni sie jej miejsce."""
         row = self.list.currentRow()
-        key = self.items[row].key if 0 <= row < len(self.items) else ""
-        self.items = items
+        key = self.items[row].key if 0 <= row < len(self.items) and self.items[row] else ""
+        self.items = []
         self.list.blockSignals(True)
         self.list.clear()
-        for item in items:
-            state = self.state_of(item)
-            entry = QListWidgetItem(self.icons.icon(self.icon_of(item.key)), item.title)
-            entry.setData(STATE_ROLE, state.icon)
-            entry.setData(Qt.AccessibleTextRole, f"{item.title}: {state.label}")
-            entry.setToolTip(f"{item.title}: {state.label}")
-            self.list.addItem(entry)
-        self.list.setCurrentRow(next((n for n, i in enumerate(items) if i.key == key), 0 if items else -1))
+        for title, group in facts.groups(items) if self.everything else [("", items)]:
+            if title:
+                header = QListWidgetItem(title)
+                header.setFlags(Qt.NoItemFlags)
+                self.list.addItem(header)
+                self.items.append(None)
+            for item in group:
+                self.items.append(item)
+                self.add_row(item)
+        rows = [n for n, i in enumerate(self.items) if i]
+        self.list.setCurrentRow(next((n for n in rows if self.items[n].key == key), rows[0] if rows else -1))
         self.list.blockSignals(False)
         self.list.setVisible(len(items) > 1)
-        self.list.setMinimumWidth(min(self.list.sizeHintForColumn(0) + 2 * self.list.frameWidth() + GAP, 300))
+        needed = min(self.list.sizeHintForColumn(0) + 2 * self.list.frameWidth() + GAP, 300)
+        if self.everything:  # dluga lista zawsze sie przewija, a w malym oknie mozna ja zwezic
+            needed += self.list.verticalScrollBar().sizeHint().width()
+            self.list.setMinimumWidth(LIST_MIN)
+            if self.split.sizes()[0] < LIST_MIN or not self.placed:
+                self.split.setSizes([needed, max(self.width() - needed, 1)])
+                self.placed = True
+        else:
+            self.list.setMinimumWidth(needed)
         self.show_item(self.list.currentRow())
 
+    def add_row(self, item: checks.Item) -> None:
+        state = self.state_of(item)
+        entry = QListWidgetItem(self.icons.icon(self.icon_of(item.key)), item.title)
+        entry.setData(STATE_ROLE, state.icon)
+        entry.setData(Qt.AccessibleTextRole, f"{item.title}: {state.label}")
+        entry.setToolTip(f"{item.title}: {state.label}")
+        self.list.addItem(entry)
+
     def show_item(self, row: int) -> None:
-        if not 0 <= row < len(self.items):
+        if not 0 <= row < len(self.items) or self.items[row] is None:
             for part in (self.name, self.summary, self.state, self.view):
                 part.clear()
             for part in (self.intro, self.disks, self.blocks, self.checked, self.button, self.why):
@@ -296,22 +377,26 @@ class CategoryView(QWidget):
         state = self.state_of(item)
         self.icon.set_icon(self.icons.icon(self.icon_of(item.key)))
         self.name.setText(item.title)
-        self.summary.setText(versions.summary(item) if self.tables else item.summary)
+        self.summary.show()
+        self.summary.setText(facts.summary(item) if self.everything else versions.summary(item) if self.tables else item.summary)
         self.state_icon.set_icon(self.icons.icon(state.icon))
         self.state.setText(state.label)
         tint(self.state, state.tone or item.level)
         self.show_action(self.action_of(item))
         when = time.strftime("%d.%m.%Y %H:%M", time.localtime(item.checked_at))
         disks, details = simple.disk_usage(item) if self.bars and item.key == "disk" else ([], item.details)
-        explained = self.tables and versions.why_waiting(item) or simple.explain(item.key)
+        explained = (self.tables or self.everything) and versions.why_waiting(item) or simple.explain(item.key)
         self.intro.setText(explained)
-        blocks = versions.blocks(item) if self.tables else []
-        if any(isinstance(b, versions.Table) for b in blocks):
+        blocks = facts.blocks(item) if self.everything and not disks else versions.blocks(item) if self.tables else []
+        if self.everything and facts.unread(item):
+            details = []
+        if any(not isinstance(b, str) for b in blocks):
+            self.summary.setVisible(not any(isinstance(b, facts.Figure) for b in blocks))  # ta sama liczba, tylko duza
             details = []
             self.blocks.show_blocks(blocks)
         else:
             blocks = []
-        spread = bool(disks or blocks) or self.tables and not details  # bez ramki z tekstem
+        spread = bool(disks or blocks) or self.everything or self.tables and not details  # bez ramki z tekstem
         self.blocks.setVisible(bool(blocks))
         self.intro.setVisible(spread)
         self.disks.setVisible(bool(disks))
@@ -337,5 +422,5 @@ class CategoryView(QWidget):
     def refresh_action(self) -> None:
         """Sam przycisk, bez wypelniania widoku od nowa."""
         row = self.list.currentRow()
-        if 0 <= row < len(self.items):
+        if 0 <= row < len(self.items) and self.items[row]:
             self.show_action(self.action_of(self.items[row]))

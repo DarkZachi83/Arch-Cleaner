@@ -538,6 +538,22 @@
   "Zaktualizuj AUR": "Update AUR",
   "Wymagane uprawnienia administratora": "Administrator privileges required",
   "Rozumiem, że bez punktu powrotu\ntrudno będzie cofnąć tę aktualizację": "I understand that without a restore point\nthis update will be hard to undo",
-  "Programy od innych użytkowników. Czekanie pozwala wykryć błąd lub złośliwą zmianę, dlatego nie można go tu pominąć.": "Apps from other users. Waiting helps catch a bug or a malicious change, so it cannot be skipped here."
+  "Programy od innych użytkowników. Czekanie pozwala wykryć błąd lub złośliwą zmianę, dlatego nie można go tu pominąć.": "Apps from other users. Waiting helps catch a bug or a malicious change, so it cannot be skipped here.",
+  "Architektura": "Architecture",
+  "Data": "Date",
+  "Data i identyfikator": "Date and ID",
+  "Inne": "Other",
+  "Kopia": "Backup",
+  "Kopie plików startowych": "Boot file backups",
+  "Migawka": "Snapshot",
+  "Moduł": "Module",
+  "Numer": "Number",
+  "Opis": "Description",
+  "Plik": "File",
+  "Punkt montowania": "Mount point",
+  "Rodzaj": "Kind",
+  "Tag": "Tag",
+  "Usługa": "Service",
+  "Wersja": "Version"
  }
 }

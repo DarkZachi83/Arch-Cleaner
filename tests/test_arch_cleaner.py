@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from arch_cleaner import aur, checks, config, i18n, prefs, restore, simple, space, state, update, versions  # noqa: E402
+from arch_cleaner import aur, checks, config, facts, i18n, prefs, restore, simple, space, state, update, versions  # noqa: E402
 from arch_cleaner.checks import ERROR, INFO, OK, UNKNOWN, WARN, Item  # noqa: E402
 
 i18n.use("pl")  # testy sprawdzaja polskie teksty, takze na angielskim systemie
@@ -617,7 +617,7 @@ class LanguageTest(Temp):
     FILES = [Path(__file__).resolve().parent.parent / p for p in (
         "arch_cleaner/checks.py", "arch_cleaner/state.py", "arch_cleaner/app.py", "arch_cleaner/__main__.py",
         "arch_cleaner/simple.py", "arch_cleaner/gui.py", "arch_cleaner/update.py", "arch_cleaner/updater.py",
-        "arch_cleaner/restore.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/usage.py", "arch_cleaner/switch.py", "arch_cleaner/table.py", "arch_cleaner/versions.py", "arch_cleaner/aur.py", "arch_cleaner/theme.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
+        "arch_cleaner/restore.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/usage.py", "arch_cleaner/switch.py", "arch_cleaner/table.py", "arch_cleaner/versions.py", "arch_cleaner/facts.py", "arch_cleaner/aur.py", "arch_cleaner/theme.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
 
     def setUp(self):
         super().setUp()
@@ -887,6 +887,44 @@ Name            : mesa\nDescription     : Grafika\nInstalled Size  : 90.00 MiB\n
                 item = checks.aur(self.root)
             self.assertEqual((simple.updates_state(item).icon, versions.waiting(item)), ("state_unknown", 0))
 
+    def advanced_tables(self, key, lines, summary=""):
+        return [b if isinstance(b, str) else (b.value, b.note) if isinstance(b, facts.Figure) else (b.title, b.headers, b.rows)
+                for b in facts.blocks(Item(key, key, OK, summary, lines))]
+
+    def test_facts_dkms(self):
+        head = ["Moduł", "Wersja", "Kernel", "Architektura", "Stan"]
+        lines = ["hid-xpadneo-v0.11-pre-63/g3acca9f: added", "vmware/26H1u1_25-68, 7.3.11-arch1-2, x86_64: installed (Original modules exist)", "cos niezrozumialego", "a/1, 2, x86_64: built"]
+        self.assertEqual(self.advanced_tables("dkms", lines), [
+            ("", head, [["hid-xpadneo-v0.11-pre-63", "g3acca9f", "", "", "added"], ["vmware", "26H1u1_25-68", "7.3.11-arch1-2", "x86_64", "installed (Original modules exist)"]]),
+            "cos niezrozumialego", ("", head, [["a", "1", "2", "x86_64", "built"]])])
+        self.assertEqual(self.advanced_tables("dkms", ["xone: brak dla kernela 7.4", "", "Spróbuj: sudo dkms autoinstall"]), ["xone: brak dla kernela 7.4\n\nSpróbuj: sudo dkms autoinstall"])
+
+    def test_facts_services_and_network(self):
+        self.assertEqual(self.advanced_tables("services", ["cups.service (systemowa)", "x@1.service (użytkownika)", "", "Rada: systemctl status", "", "Aplikacje:", "app-a.service"]), [
+            ("", ["Usługa", "Rodzaj"], [["cups.service", "systemowa"], ["x@1.service", "użytkownika"]]), "Rada: systemctl status\n\nAplikacje:", ("", ["Aplikacja"], [["app-a.service"]])])
+        self.assertEqual(self.advanced_tables("network", ["Serwer odpowiada:", "/mnt/a b", "", "Podłącz: sudo mount -a", "", "Serwer poza zasięgiem (nas):", "/mnt/c", "", "To normalne."]), [
+            "Serwer odpowiada:", ("", ["Punkt montowania"], [["/mnt/a b"]]), "Podłącz: sudo mount -a\n\nSerwer poza zasięgiem (nas):", ("", ["Punkt montowania"], [["/mnt/c"]]), "To normalne."])
+
+    def test_facts_snapshots(self):
+        ours = "2026-12-24_12-46-39  O  Przed aktualizacja pacman 2026-12-24_12-46-28; boot: boot-2026-12-24_12-46-28.tar.gz"
+        other = "2026-12-24_13-00-00  O D  Przed aktualizacja pacman 2026-12-24_12-59-00; boot: boot-2026-12-25_12-59-00.tar.gz"  # inna data: to nie jest pewna para
+        head = ["Data i identyfikator", "Tag", "Opis"]
+        self.assertEqual(self.advanced_tables("snapshots", ["2026-03-08_20-48-49  O  Czysty  system", ours, other, "", "Bez migawki:", "boot-2026-12-24_13-00-00.tar.gz"]), [
+            ("", head, [["2026-03-08_20-48-49", "O", "Czysty  system"], ["2026-12-24_12-46-39", "O", "Przed aktualizacja pacman"], ["2026-12-24_13-00-00", "O D", other.split("O D  ")[1]]]),
+            ("Kopie plików startowych", ["Migawka", "Kopia"], [["2026-12-24_12-46-39", "boot-2026-12-24_12-46-28.tar.gz"]]),
+            "Bez migawki:\nboot-2026-12-24_13-00-00.tar.gz"])
+        self.assertEqual(self.advanced_tables("snapshots", ["12  2026-12-24 12:46:39  opis", "13  2026-12-24 12:47:39"]), [
+            ("", ["Numer", "Data", "Opis"], [["12", "2026-12-24 12:46:39", "opis"], ["13", "2026-12-24 12:47:39", ""]])])
+        self.assertEqual(self.advanced_tables("snapshots", ["2026-12-24_12-46-28  /boot"]), ["2026-12-24_12-46-28  /boot"])  # same kopie /boot
+        self.assertEqual(facts.blocks(Item("snapshots", "", UNKNOWN, "", ["Odczyt migawek wymaga hasła sudo."])), [])
+
+    def test_facts_cache_and_packages(self):
+        self.assertEqual(self.advanced_tables("cache", ["opis"], "19.2 GiB, 2827 pakietów"), [("19.2 GiB", "2827 pakietów"), "opis"])
+        self.assertEqual(self.advanced_tables("cache", ["opis"], "0 MiB, 0 pakietów"), [("0 MiB", "0 pakietów"), "opis"])
+        self.assertEqual(self.advanced_tables("cache", ["Permission denied"], "nie udało się sprawdzić"), ["Permission denied"])
+        self.assertEqual(self.advanced_tables("foreign", ["Zbędne:", "a-debug", "Usuń: sudo pacman -Rns a-debug", "", "Np. z AUR.", "", "libc++", "a-debug"]), [
+            "Zbędne:", ("", ["Pakiet"], [["a-debug"]]), "Usuń: sudo pacman -Rns a-debug\n\nNp. z AUR.", ("", ["Pakiet"], [["libc++"], ["a-debug"]])])
+
     def test_aur_command(self):
         """arch-cleaner aur: najpierw warunki, potem kopia, na koncu yay bez dodatkowych opcji."""
         ready, held = Item("aur", "", INFO, "", ["a 1-1 -> 2-1 [9d]"], 1), Item("aur", "", OK, "", self.AUR)
@@ -1014,12 +1052,15 @@ class GuiTest(Temp):
         w.main_button.click()
         self.assertIs(w.pages.currentWidget(), w.updates_details)
         w.open_details(None, "x")
-        self.assertIs(w.pages.currentWidget(), w.details)
-        w.list.setCurrentRow(0)
-        self.assertIn("<b>linux</b>", w.view.toPlainText())  # tekst, nie HTML
-        self.assertEqual(w.list.count(), 3)
-        w.list.setCurrentRow(1)
-        self.assertNotIn("naciśnij", w.view.toPlainText())
+        view = w.advanced
+        self.assertIs(w.pages.currentWidget(), view)
+        items = [i for i in view.items if i]
+        self.assertEqual(sorted(i.key for i in items), sorted(i.key for i in w.items))
+        self.pick(view, "updates")
+        self.assertIn("<b>linux</b>", self.words(view))  # tekst, nie HTML
+        if "snapshots" in [i.key for i in items]:
+            self.pick(view, "snapshots")
+            self.assertNotIn("naciśnij", self.words(view))
 
     HEALTH = [Item("kernel", "Kernel i sterowniki", OK, "7.3.10", checked_at=1000.0),
               Item("dkms", "Moduły DKMS", WARN, "1 niezbudowany", ["<b>modul</b>"]),
@@ -1090,7 +1131,159 @@ class GuiTest(Temp):
     def test_other_cards_keep_their_screen(self):
         self.window.use_items(self.HEALTH + [Item("cache", "Cache", INFO, "1 GiB, 2")])
         self.window.open_details(None, "x")
-        self.assertIs(self.window.pages.currentWidget(), self.window.details)
+        self.assertIs(self.window.pages.currentWidget(), self.window.advanced)
+
+    # ------------------------------------------------ tryb zaawansowany i menu
+    def pick(self, view, key):
+        view.list.setCurrentRow(next(n for n, i in enumerate(view.items) if i and i.key == key))
+        self.app.processEvents()
+
+    @staticmethod
+    def words(view):
+        """Caly tekst szczegolow, razem z komorkami tabel."""
+        found = [view.name.text(), view.summary.text(), view.intro.text(), view.checked.text(), view.view.toPlainText() if not view.view.isHidden() else ""]
+        if not view.blocks.isHidden():
+            found += [label.text() for label in view.blocks.widget().findChildren(gui.QLabel)]
+            for t in view.blocks.widget().findChildren(health.InfoTable):
+                found += [t.item(y, x).text() for y in range(t.rowCount()) for x in range(t.columnCount())]
+        return "\n".join(found)
+
+    ALL = [Item("updates", "Aktualizacje", OK, "system aktualny"),
+           Item("aur", "Aktualizacje AUR", OK, "aktualne", ["Czekają, bo Twoja reguła yay odkłada wersje młodsze niż 3 dni:", *SpaceTest.AUR]),
+           Item("flatpak", "Flatpak", OK, "aktualne"), Item("last_upgrade", "Ostatnia aktualizacja", OK, "2026-12-26 10:55 (dzisiaj)"),
+           Item("kernel", "Kernel i sterowniki", OK, "7.3.11"), Item("dkms", "Moduły DKMS", OK, "1", ["xone/0.5.8, 7.3.11-arch1-2, x86_64: installed"]),
+           Item("services", "Usługi", INFO, "działają (1 aplikacja z błędem)", ["Aplikacje, które zakończyły się błędem:", "app-steam@autostart.service"]),
+           Item("network", "Dyski sieciowe", INFO, "serwer poza zasięgiem", ["Serwer poza zasięgiem (nas):", "/mnt/nas"]),
+           Item("pacnew", "Pliki .pacnew", WARN, "1 plik", ["/etc/locale.gen.pacnew"]),
+           Item("orphans", "Osierocone pakiety", OK, "brak"),
+           Item("snapshots", "Migawki", OK, "1 migawka, nic do usunięcia", ["2026-03-08_20-48-49  O  Czysty system"], checked_at=1000.0),
+           Item("foreign", "Spoza repozytoriów", INFO, "40 pakietów", ["Np. z AUR.", "", *(f"obcy-{n}" for n in range(40))]),
+           Item("disk", "Miejsce na dyskach", OK, "wystarczy", ["/  298.0 GiB wolne z 475.9 GiB"]),
+           Item("cache", "Cache pacmana", INFO, "19.2 GiB, 2827 pakietów", ["Po udanej aktualizacji zostają ostatnie wersje."])]
+
+    def open_advanced(self, items=None, size=(720, 540)):
+        self.window.show()
+        self.window.resize(*size)
+        self.window.use_items(items or self.ALL)
+        self.window.open_details(None, "Wszystkie informacje")
+        self.app.processEvents()
+        return self.window.advanced
+
+    def test_advanced_groups_and_states(self):
+        view = self.open_advanced()
+        self.assertEqual([i.key if i else None for i in view.items], [
+            None, "updates", "aur", "flatpak", "last_upgrade", None, "kernel", "dkms", "services", "network", "pacnew",
+            None, "orphans", "foreign", "disk", "cache", None, "snapshots"])
+        self.assertEqual([view.list.item(n).text() for n in (0, 5, 11, 16)], ["Aktualizacje", "Zdrowie komputera", "Zwolnij miejsce", "Punkty powrotu"])
+        self.assertTrue(all(view.list.item(n).flags() == gui.Qt.NoItemFlags for n in (0, 5, 11, 16)))
+        seen = {}
+        with mock.patch.object(checks, "run") as run, mock.patch.object(self.window, "refresh") as refresh, mock.patch.object(gui.subprocess, "Popen") as popen:
+            for item in self.ALL:
+                self.pick(view, item.key)
+                seen[item.key] = (view.list.item(view.list.currentRow()).data(health.STATE_ROLE), view.mascot.name)
+                self.assertTrue(view.button.isHidden() and view.why.isHidden(), item.key)  # tylko informacje
+                for line in filter(str.strip, item.details):
+                    self.assertTrue(all(w in self.words(view) or item.key == "disk" for w in re.findall(r"\w(?:[\w.-]*\w)?", line)), (item.key, line))
+            self.pick(view, "snapshots")
+            self.assertIn("1970", view.checked.text())  # data tej kontroli, a nie najnowszej
+            for mode in (theme.DARK, theme.LIGHT):
+                self.window.switch.buttons[mode].click()
+            self.assertEqual(view.items[view.list.currentRow()].key, "snapshots")
+            for unwanted in (run, refresh, popen):
+                unwanted.assert_not_called()
+        info, good = ("state_info", "advanced_scholar"), ("state_ok", "health_ok")
+        self.assertEqual(seen, {"updates": good, "aur": ("state_info", "updates_waiting"), "flatpak": good, "last_upgrade": good, "kernel": good,
+                                "dkms": good, "services": info, "network": info, "pacnew": ("state_attention", "health_attention"),
+                                "orphans": ("state_ok", "clean_rest"), "foreign": info, "disk": good, "cache": info, "snapshots": good})
+
+    def test_advanced_failed_check_is_not_good_news(self):
+        broken = [Item(i.key, i.title, UNKNOWN, "nie udało się sprawdzić", ["powod-bledu"]) for i in self.ALL]
+        view = self.open_advanced(broken)
+        for item in broken:
+            self.pick(view, item.key)
+            self.assertEqual((view.state.text(), view.mascot.name), ("Brak danych", "health_unknown"), item.key)
+            self.assertEqual("powod-bledu" in self.words(view), item.key != "snapshots")
+        self.window.use_items([Item("network_mounts", "network_mounts", UNKNOWN, "blad"), *self.ALL[:4]])  # nazwa spoza listy grup
+        self.assertEqual([i.key if i else None for i in view.items][-2:], [None, "network_mounts"])
+        self.window.use_items(self.ALL[:4])
+        self.assertEqual([i.key if i else None for i in view.items], [None, "updates", "aur", "flatpak", "last_upgrade"])
+
+    def test_advanced_keyboard_reaches_everything(self):
+        view = self.open_advanced(size=(520, 420))
+        seen = []
+        QTest.keyClick(view.list, gui.Qt.Key_Home)
+        for _ in range(20):
+            seen.append(view.items[view.list.currentRow()].key)
+            QTest.keyClick(view.list, gui.Qt.Key_Down)
+        self.assertEqual(list(dict.fromkeys(seen)), [i.key for i in view.items if i])
+        self.assertEqual(view.items[view.list.currentRow()].key, "snapshots")
+        while view.list.currentRow() != 1:
+            before = view.list.currentRow()
+            QTest.keyClick(view.list, gui.Qt.Key_Up)
+            self.assertLess(view.list.currentRow(), before)
+        self.assertTrue(view.list.viewport().rect().contains(view.list.visualItemRect(view.list.item(0))))  # naglowek tez widac
+        QTest.keyClick(view.list, gui.Qt.Key_End)
+        self.assertEqual(view.items[view.list.currentRow()].key, "snapshots")
+
+    def test_advanced_refresh_and_small_window(self):
+        view = self.open_advanced()
+        self.pick(view, "foreign")
+        self.assertEqual(view.mascot.side(), 0)  # dluga lista: dane przed rysunkiem
+        self.assertGreater(view.blocks.verticalScrollBar().maximum(), 0)
+        self.window.use_items([i for i in self.ALL if i.key != "dkms"])
+        self.assertEqual(view.name.text(), "Spoza repozytoriów")  # ta sama kategoria mimo przesuniecia
+        self.window.use_items([i for i in self.ALL if i.key != "foreign"])
+        self.assertEqual(view.name.text(), "Aktualizacje")
+        self.window.resize(520, 420)
+        self.app.processEvents()
+        for item in self.ALL:
+            if item.key != "foreign":
+                self.pick(view, item.key)
+                self.assertFalse(self.window.grab().isNull())
+                for label in (view.name, view.summary, view.state, view.intro, view.checked):
+                    self.assertTrue(label.isHidden() or label.height() >= label.heightForWidth(label.width()), (item.key, label.text()))
+
+    def test_disk_bars_keep_their_height(self):
+        """Paski dostawaly za malo miejsca po powrocie z innej kategorii."""
+        view = self.open_advanced([*self.ALL[:-2], Item("disk", "Miejsce na dyskach", OK, "wystarczy", [f"/dysk{n}  2{n}.0 GiB wolne z 475.9 GiB" for n in range(3)])])
+        for key in ("kernel", "disk", "kernel", "disk"):
+            self.pick(view, key)
+        self.app.processEvents()
+        self.assertGreaterEqual(view.disks.height(), view.disks.disks.sizeHint().height())
+
+    def test_more_menu(self):
+        def texts():
+            return [(a.text(), a.isSeparator(), a.icon().isNull()) for a in self.window.menu_button.menu().actions()]
+        names = ["Sprawdź ponownie", "Tryb zaawansowany", "Otwórz wersję terminalową", "", "English", "O programie"]
+        self.assertEqual(texts(), [(n, not n, not n) for n in names])
+        self.assertFalse(self.window.menu_button.icon().isNull())
+        self.assertEqual(self.window.menu_button.text(), "Więcej")
+        for n, method in ((0, "refresh"), (1, "open_details"), (2, "open_terminal"), (4, "switch_language"), (5, "about")):
+            with mock.patch.object(gui.Window, method) as called:
+                self.window.menu_button.setMenu(self.window.make_menu())
+                action = self.window.menu_button.menu().actions()[n]
+                self.with_theme()
+                self.window.switch.buttons[theme.DARK].click()
+                self.window.switch.buttons[theme.LIGHT].click()
+                called.assert_not_called()
+                action.trigger()
+                called.assert_called_once()
+        self.assertEqual(self.window.make_menu().actions()[0].shortcut(), gui.QKeySequence(gui.QKeySequence.Refresh))
+        self.window.icons = icons.IconManager(self.root)  # bez plikow zostaje tekst, a akcje dzialaja
+        self.window.menu_button.setMenu(self.window.make_menu())
+        self.assertEqual(texts(), [(n, not n, True) for n in names])
+        self.assertTrue(all(a.isEnabled() for a in self.window.menu_button.menu().actions()))
+
+    def test_advanced_pictures_are_complete(self):
+        for size in (16, 24, 32, 40, 48, 64):
+            for name in ("more", "refresh", "advanced", "terminal", "language"):
+                image = QImage(str(icons.ASSETS / f"icons/{size}/menu_{name}.png"))
+                self.assertEqual((image.width(), image.height(), image.hasAlphaChannel()), (size, size, True), (name, size))
+        self.assertFalse(icons.IconManager().mascot(120, 1, "advanced_scholar").isNull())
+        view = self.open_advanced()
+        view.mascot.icons = icons.IconManager(self.root)
+        self.pick(view, "cache")
+        self.assertFalse(self.window.grab().isNull())
 
     def test_health_pictures_are_complete(self):
         for name in {simple.health_icon(k) for k in simple.HEALTH} | {simple.space_icon(k) for k in simple.SPACE} | {simple.updates_icon(k) for k in simple.UPDATES} | {"state_info"}:
@@ -1231,13 +1424,13 @@ class GuiTest(Temp):
         self.assertEqual(len(w.findChildren(type(w.switch))), 1)
         for size in ((720, 540), (520, 420), (1200, 850)):
             w.resize(*size)
-            for page in (w.home, w.details, w.health, w.space_details, w.updater, w.restorer, w.spacer):
+            for page in (w.home, w.advanced, w.updates_details, w.health, w.space_details, w.updater, w.restorer, w.spacer):
                 w.pages.setCurrentWidget(page)
                 self.app.processEvents()
                 self.assertTrue(w.switch.isVisible())
                 place = QRect(w.switch.mapTo(w, QPoint(0, 0)), w.switch.size())
                 self.assertTrue(w.rect().contains(place))
-                for kind in (gui.QPushButton, gui.QListWidget, gui.QToolButton):
+                for kind in (gui.QPushButton, health.QListWidget, gui.QToolButton):
                     for other in page.findChildren(kind):
                         if other.isVisible():
                             self.assertFalse(place.intersects(QRect(other.mapTo(w, QPoint(0, 0)), other.size())), (size, other.text() if hasattr(other, "text") else other))

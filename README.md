@@ -69,6 +69,11 @@ consent and password, makes a backup and a restore point, and then installs. AUR
 
 <p align="center"><img src="docs/img/gui-space-en.png" width="620" alt="Free up space: disk usage, old package files and a table of packages; mesa is protected"></p>
 
+- **More → Advanced mode** shows every check in one place, in groups: DKMS modules, services, network drives, packages outside
+  the repositories, disks, snapshots with their boot file backups, and more. It only informs: nothing can be changed there.
+
+<p align="center"><img src="docs/img/gui-advanced-en.png" width="620" alt="Advanced mode: a grouped list of all checks and the details of the pacman cache"></p>
+
 - **Computer health** shows the kernel, drivers, services, settings files and disks, each with its state in words and an icon.
 
 <p align="center"><img src="docs/img/gui-health-en.png" width="620" alt="Computer health: kernel and drivers, all good, with Archibald holding a green shield"></p>
@@ -162,6 +167,7 @@ python -m unittest discover -s tests     # window tests run when python-textual 
 - `arch_cleaner/background.py` – how root scripts work for the window: events, log, lock
 - `arch_cleaner/health.py`, `usage.py`, `versions.py` – categories with details ("Computer health", "Free up space", "Updates"),
   disk bars and version tables; they only show results
+- `arch_cleaner/facts.py` – groups, states and tables of the advanced mode
 - `arch_cleaner/icons.py`, `theme.py` – the only places that know the icons and colours
 - `arch_cleaner/aur.py` – the AUR update in a terminal (`arch-cleaner aur`)
 - `arch_cleaner/table.py` – the table with checkboxes, shared by restore points and packages
@@ -248,6 +254,11 @@ i hasło, robi kopię i punkt powrotu, a potem instaluje. AUR, Flatpak i pliki `
   zaznaczone z góry, widzisz wszystko, co zniknie, a ważne pakiety są chronione.
 
 <p align="center"><img src="docs/img/gui-space.png" width="620" alt="Zwolnij miejsce: zajętość dysku, stare pliki instalacyjne i tabela pakietów; mesa jest chroniona"></p>
+
+- **Więcej → Tryb zaawansowany** pokazuje wszystkie kontrole w jednym miejscu, w grupach: moduły DKMS, usługi, dyski sieciowe,
+  pakiety spoza repozytoriów, dyski, migawki z kopiami plików startowych i inne. Tylko informuje, niczego tam nie zmienisz.
+
+<p align="center"><img src="docs/img/gui-advanced.png" width="620" alt="Tryb zaawansowany: lista wszystkich kontroli w grupach i szczegóły cache pacmana"></p>
 
 - **Zdrowie komputera** pokazuje kernel, sterowniki, usługi, pliki z ustawieniami i dyski, każde ze stanem opisanym słowami i ikoną.
 
@@ -342,6 +353,7 @@ python -m unittest discover -s tests     # testy okna działają, gdy jest pytho
 - `arch_cleaner/background.py` – jak skrypty administratora pracują dla okna: zdarzenia, log, blokada
 - `arch_cleaner/health.py`, `usage.py`, `versions.py` – kategorie ze szczegółami („Zdrowie komputera”, „Zwolnij miejsce”,
   „Aktualizacje”), paski dysków i tabele wersji; tylko pokazują wyniki
+- `arch_cleaner/facts.py` – grupy, stany i tabele trybu zaawansowanego
 - `arch_cleaner/icons.py`, `theme.py` – jedyne miejsca, które znają ikony i kolory
 - `arch_cleaner/aur.py` – aktualizacja AUR w terminalu (`arch-cleaner aur`)
 - `arch_cleaner/table.py` – tabela z kratkami, wspólna dla punktów powrotu i pakietów

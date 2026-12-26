@@ -12,6 +12,11 @@
     <file>icons/16/state_unknown.png</file>
     <file>icons/16/state_restart.png</file>
     <file>icons/16/state_info.png</file>
+    <file>icons/16/menu_more.png</file>
+    <file>icons/16/menu_refresh.png</file>
+    <file>icons/16/menu_advanced.png</file>
+    <file>icons/16/menu_terminal.png</file>
+    <file>icons/16/menu_language.png</file>
     <file>icons/24/app.png</file>
     <file>icons/24/updates.png</file>
     <file>icons/24/free_space.png</file>
@@ -29,6 +34,11 @@
     <file>icons/24/snapshot_old.png</file>
     <file>icons/24/theme_light.png</file>
     <file>icons/24/theme_dark.png</file>
+    <file>icons/24/menu_more.png</file>
+    <file>icons/24/menu_refresh.png</file>
+    <file>icons/24/menu_advanced.png</file>
+    <file>icons/24/menu_terminal.png</file>
+    <file>icons/24/menu_language.png</file>
     <file>icons/32/app.png</file>
     <file>icons/32/updates.png</file>
     <file>icons/32/free_space.png</file>
@@ -46,6 +56,11 @@
     <file>icons/32/snapshot_old.png</file>
     <file>icons/32/theme_light.png</file>
     <file>icons/32/theme_dark.png</file>
+    <file>icons/32/menu_more.png</file>
+    <file>icons/32/menu_refresh.png</file>
+    <file>icons/32/menu_advanced.png</file>
+    <file>icons/32/menu_terminal.png</file>
+    <file>icons/32/menu_language.png</file>
     <file>icons/40/app.png</file>
     <file>icons/40/updates.png</file>
     <file>icons/40/free_space.png</file>
@@ -74,6 +89,11 @@
     <file>icons/40/clean_orphans.png</file>
     <file>icons/40/clean_cache.png</file>
     <file>icons/40/clean_foreign.png</file>
+    <file>icons/40/menu_more.png</file>
+    <file>icons/40/menu_refresh.png</file>
+    <file>icons/40/menu_advanced.png</file>
+    <file>icons/40/menu_terminal.png</file>
+    <file>icons/40/menu_language.png</file>
     <file>icons/48/app.png</file>
     <file>icons/48/updates.png</file>
     <file>icons/48/free_space.png</file>
@@ -102,6 +122,11 @@
     <file>icons/48/clean_orphans.png</file>
     <file>icons/48/clean_cache.png</file>
     <file>icons/48/clean_foreign.png</file>
+    <file>icons/48/menu_more.png</file>
+    <file>icons/48/menu_refresh.png</file>
+    <file>icons/48/menu_advanced.png</file>
+    <file>icons/48/menu_terminal.png</file>
+    <file>icons/48/menu_language.png</file>
     <file>icons/64/app.png</file>
     <file>icons/64/updates.png</file>
     <file>icons/64/free_space.png</file>
@@ -130,6 +155,11 @@
     <file>icons/64/clean_orphans.png</file>
     <file>icons/64/clean_cache.png</file>
     <file>icons/64/clean_foreign.png</file>
+    <file>icons/64/menu_more.png</file>
+    <file>icons/64/menu_refresh.png</file>
+    <file>icons/64/menu_advanced.png</file>
+    <file>icons/64/menu_terminal.png</file>
+    <file>icons/64/menu_language.png</file>
     <file>icons/96/app.png</file>
     <file>icons/96/updates.png</file>
     <file>icons/96/free_space.png</file>
@@ -210,6 +240,7 @@
     <file>mascot/clean_work.png</file>
     <file>mascot/clean_rest.png</file>
     <file>mascot/root_guardian.png</file>
+    <file>mascot/advanced_scholar.png</file>
     <file>mascot/updates_ready.png</file>
     <file>mascot/updates_waiting.png</file>
   </qresource>

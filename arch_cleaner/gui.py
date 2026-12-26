@@ -8,27 +8,26 @@ import subprocess
 import sys
 import time
 
-from PySide6.QtCore import QEvent, QObject, QRunnable, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QKeySequence
+from PySide6.QtCore import QEvent, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
-    QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QTextBrowser, QToolButton,
+    QApplication, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow,
+    QMenu, QMessageBox, QPushButton, QScrollArea, QStackedWidget, QToolButton,
     QVBoxLayout, QWidget,
 )
 
-from . import __version__, aur, checks, i18n, restore, simple, space, state, theme, update, versions
+from . import __version__, aur, checks, facts, i18n, restore, simple, space, state, theme, update, versions
 from .health import Action, CategoryView
 from .i18n import tr
 from .icons import IconManager, IconView
 from .switch import ThemeSwitch
-from .theme import HeaderPanel, link, state_color, tint
+from .theme import HeaderPanel, link, tint
 from .restorer import RestoreView
 from .spacer import SpaceView
 from .updater import UpdateView, update_in_progress
 
 APP_ID = "arch-cleaner-gui"
-MARKS = {checks.OK: "✓", checks.INFO: "•", checks.WARN: "!", checks.ERROR: "✗", checks.UNKNOWN: "?"}
-SECTION_ICON, STATE_ICON, HEAD_ICON, MASCOT = 48, 16, 64, 260  # px, przed skalowaniem ekranu
+SECTION_ICON, STATE_ICON, HEAD_ICON, MENU_ICON, MASCOT = 48, 16, 64, 22, 260  # px, przed skalowaniem ekranu
 CREDITS = "https://github.com/DarkZachi83/Arch-Cleaner"
 
 
@@ -245,17 +244,20 @@ class Window(QMainWindow):
         bottom.addWidget(self.status, 1)
         self.menu_button = QToolButton()
         self.menu_button.setText(tr("Więcej"))
+        self.menu_button.setIcon(self.icons.own("menu_more"))
+        self.menu_button.setIconSize(QSize(MENU_ICON, MENU_ICON))
+        self.menu_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.menu_button.setPopupMode(QToolButton.InstantPopup)
         self.menu_button.setMenu(self.make_menu())
         bottom.addWidget(self.menu_button)
         layout.addLayout(bottom)
-        self.build_details()
         self.health = CategoryView(self.icons, tr("Zdrowie komputera"))
         self.space_details = CategoryView(self.icons, tr("Zwolnij miejsce"), simple.space_state, simple.space_icon, bars=True)
         self.updates_details = CategoryView(self.icons, tr("Aktualizacje"), simple.updates_state, simple.updates_icon, tables=True,
                                             action=self.updates_action)
         self.updates_details.acted.connect(self.update_aur)
-        for view in (self.health, self.space_details, self.updates_details):
+        self.advanced = CategoryView(self.icons, tr("Wszystkie informacje"), facts.state, facts.icon, bars=True, everything=True)
+        for view in self.lists():
             view.back.connect(lambda: self.pages.setCurrentWidget(self.home))
             self.pages.addWidget(view)
         self.updater = UpdateView(self.icons)
@@ -272,54 +274,29 @@ class Window(QMainWindow):
         self.spacer.changed.connect(self.use_items)
         self.pages.addWidget(self.spacer)
 
+    def lists(self) -> tuple[CategoryView, ...]:
+        return self.health, self.space_details, self.updates_details, self.advanced
+
     def make_menu(self) -> QMenu:
         menu = QMenu(self)
-        for text, action, shortcut in (
-            (tr("Sprawdź ponownie"), self.refresh, QKeySequence.Refresh),
-            (tr("Tryb zaawansowany"), lambda: self.open_details(None, tr("Wszystkie informacje")), None),
-            (tr("Otwórz wersję terminalową"), self.open_terminal, None),
-            (None, None, None),
-            (tr("English"), self.switch_language, None),
-            (tr("O programie"), self.about, None),
+        for text, action, icon, shortcut in (
+            (tr("Sprawdź ponownie"), self.refresh, "menu_refresh", QKeySequence.Refresh),
+            (tr("Tryb zaawansowany"), lambda: self.open_details(None, tr("Wszystkie informacje")), "menu_advanced", None),
+            (tr("Otwórz wersję terminalową"), self.open_terminal, "menu_terminal", None),
+            (None, None, None, None),
+            (tr("English"), self.switch_language, "menu_language", None),
+            (tr("O programie"), self.about, "app", None),
         ):
             if text is None:
                 menu.addSeparator()
                 continue
-            entry = QAction(text, menu)
+            # Rozmiar ikon w menu ustala styl pulpitu. Bez pliku zostaje sam tekst.
+            entry = QAction(self.icons.own(icon), text, menu)
             entry.triggered.connect(lambda _=False, run=action: run())
             if shortcut:
                 entry.setShortcut(QKeySequence(shortcut))
             menu.addAction(entry)
         return menu
-
-    def build_details(self) -> None:
-        self.details = QWidget()
-        self.pages.addWidget(self.details)
-        layout = QVBoxLayout(self.details)
-        layout.setContentsMargins(20, 16, 20, 16)
-        top = QHBoxLayout()
-        back = QPushButton(self.icons.icon("back"), tr("Wróć"))
-        back.setShortcut(QKeySequence(Qt.Key_Escape))
-        back.clicked.connect(lambda: self.pages.setCurrentWidget(self.home))
-        self.details_title = QLabel()
-        font = self.details_title.font()
-        font.setBold(True)
-        self.details_title.setFont(font)
-        top.addWidget(back)
-        top.addWidget(self.details_title, 1)
-        layout.addLayout(top)
-        split = QSplitter()
-        self.list = QListWidget()
-        self.list.setAccessibleName(tr("Wszystkie informacje"))
-        self.list.currentRowChanged.connect(self.show_item)
-        self.view = QTextBrowser()
-        split.addWidget(self.list)
-        split.addWidget(self.view)
-        split.setStretchFactor(0, 2)
-        split.setStretchFactor(1, 3)
-        split.setSizes([260, 400])
-        split.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        layout.addWidget(split, 1)
 
     # ------------------------------------------------------------- wyswietlanie
     def show_items(self) -> None:
@@ -345,9 +322,7 @@ class Window(QMainWindow):
             row = CardRow(card, self.icons)
             row.clicked.connect(self.open_card)
             self.rows.addWidget(row)
-        if self.pages.currentWidget() is self.details:
-            self.fill_list()
-        elif self.pages.currentWidget() in (self.health, self.space_details, self.updates_details):
+        if self.pages.currentWidget() in self.lists():
             self.pages.currentWidget().fill(self.shown())
 
     def use_items(self, items: list[checks.Item]) -> None:
@@ -374,47 +349,18 @@ class Window(QMainWindow):
         self.keys = keys
         for view, group in ((self.health, simple.HEALTH), (self.space_details, simple.SPACE), (self.updates_details, simple.UPDATES)):
             if keys and set(keys) <= set(group):
-                view.open(self.shown(), title)
-                self.pages.setCurrentWidget(view)
-                view.list.setFocus()
-                return
-        self.details_title.setText(title)
-        self.fill_list()
-        self.pages.setCurrentWidget(self.details)
-        self.list.setFocus()
+                break
+        else:
+            view = self.advanced
+        view.open(self.shown(), title)
+        self.pages.setCurrentWidget(view)
+        view.list.setFocus()
 
     def shown(self) -> list[checks.Item]:
         if self.keys is None:
             return self.items
         found = simple.by_key(self.items)
         return [found[k] for k in self.keys if k in found]
-
-    def fill_list(self) -> None:
-        row = max(self.list.currentRow(), 0)
-        self.list.blockSignals(True)
-        self.list.clear()
-        for item in self.shown():
-            entry = QListWidgetItem(f"{MARKS.get(item.level, '?')}  {item.title}")
-            entry.setForeground(QColor(state_color(item.level)))
-            self.list.addItem(entry)
-        self.list.blockSignals(False)
-        self.list.setVisible(self.list.count() > 1)
-        self.list.setCurrentRow(min(row, self.list.count() - 1))
-        self.show_item(self.list.currentRow())
-
-    def show_item(self, row: int) -> None:
-        items = self.shown()
-        if not 0 <= row < len(items):
-            self.view.clear()
-            return
-        item = items[row]
-        unread = item.key == "snapshots" and item.level == checks.UNKNOWN
-        summary = tr("Ich listę wczytasz na ekranie głównym: Punkty powrotu.") if unread else item.summary
-        when = time.strftime("%d.%m.%Y %H:%M", time.localtime(item.checked_at))
-        # Zwykly tekst, nie HTML: nazwy pakietow i komunikaty programow nie moga niczego sformatowac.
-        self.view.setPlainText("\n".join(filter(None, [
-            item.title, summary, "\n" + simple.explain(item.key),
-            "\n" + "\n".join(item.details) if item.details and not unread else "", "\n" + tr("Sprawdzono: {}", when)])))
 
     # ------------------------------------------------------------------- akcje
     def can_update(self) -> bool:
@@ -524,9 +470,6 @@ class Window(QMainWindow):
     def recolor(self) -> None:
         """Tylko kolory: bez sprawdzania, bez wypelniania list od nowa."""
         theme.recolor(self)
-        if self.pages.currentWidget() is self.details:  # inne ekrany wypelnia te liste od nowa przy otwarciu
-            for row, item in enumerate(self.shown()):
-                self.list.item(row).setForeground(QColor(state_color(item.level)))
         self.switch.sync()
 
     def closeEvent(self, event) -> None:  # noqa: N802 — nazwa z Qt

@@ -17,6 +17,7 @@ class Table:
     title: str
     headers: list[str]
     rows: list[list[str]] = field(default_factory=list)
+    whole: bool = False  # nazw nie skracaj, raczej przewijaj w poziomie
 
 
 Block = str | Table

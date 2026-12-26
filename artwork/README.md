@@ -12,6 +12,8 @@
   `snapshot_*` icons at 24–64 px and the guardian, also shown before an update / ikony i strażnik, widoczny też przed aktualizacją
 - `source/updates_icons_sheet.png`, `updates_ready.png`, `updates_waiting.png` – the "Updates" set / zestaw „Aktualizacje”;
   `updates_*` icons at 40–128 px and two mascots / ikony i dwie maskotki
+- `source/menu_icons_sheet.png`, `advanced_scholar.png` – the "More" menu and advanced mode set / zestaw „Więcej” i tryb zaawansowany;
+  `menu_*` icons at 16–64 px and one mascot / ikony i jedna maskotka
 - `../arch_cleaner/assets/mascot/archibald.png` – the mascot scaled to 512 px / maskotka pomniejszona do 512 px
 
 To replace or add an icon, save it under the same name in every size folder (16–512 px, RGBA). State icons: `state_ok`, `state_updates`, `state_attention`, `state_error`, `state_unknown`,
