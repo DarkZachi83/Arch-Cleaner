@@ -93,6 +93,8 @@ def blocks(item: Item) -> list[Block | Figure | Technical]:
         return ([Figure(m[1], m[2])] if m else []) + _rows(item.details, lambda line: None)
     if item.key == "services" and item.level != UNKNOWN:
         return _services(item)
+    if item.key == "dkms":
+        return _dkms(item.details)
     if item.key == "snapshots":
         return _snapshots(item.details)
     return _rows(item.details, _READERS.get(item.key, lambda line: None))
@@ -125,9 +127,21 @@ def _rows(lines: list[str], read: Callable[[str], Row | None]) -> list[Block]:
     return found
 
 
-def _dkms(line: str) -> Row | None:
-    m = DKMS.fullmatch(line)
-    return ([tr("Moduł"), tr("Wersja"), "Kernel", tr("Architektura"), tr("Stan")], [c or "" for c in m.groups()]) if m else None
+def _dkms(lines: list[str]) -> list[Block]:
+    """Osobna tabela dla kazdego kernela i architektury. Teksty zostaja: wprowadzenie nad tabelami, reszta pod nimi."""
+    tables: dict[tuple[str, str], Table] = {}
+    above, below = [], []
+    for line in lines:
+        m = DKMS.fullmatch(line)
+        if not m:
+            (below if tables else above).append(line)
+            continue
+        kernel, machine = m[3] or "", m[4] or ""
+        title = f"Kernel {kernel}  •  {machine}" if kernel else tr("Bez przypisanego kernela")
+        tables.setdefault((kernel, machine), Table(title, [tr("Moduł"), tr("Wersja"), tr("Stan")], whole=True)).rows.append([m[1], m[2], m[5]])
+    # Wpisy bez kernela na koncu: "added" znaczy tylko, ze DKMS zna modul.
+    ordered = [table for key, table in tables.items() if key[0]] + [table for key, table in tables.items() if not key[0]]
+    return [*_rows(above, lambda line: None), *ordered, *_rows(below, lambda line: None)]
 
 
 def _unit(line: str) -> Row | None:
@@ -169,7 +183,7 @@ def _package(line: str) -> Row | None:
     return ([tr("Pakiet")], [line]) if re.fullmatch(r"[\w@.+-]+", line) else None
 
 
-_READERS = {"dkms": _dkms, "pacnew": _file, "orphans": _package, "foreign": _package}
+_READERS = {"pacnew": _file, "orphans": _package, "foreign": _package}
 
 
 def _snapshots(lines: list[str]) -> list[Block]:

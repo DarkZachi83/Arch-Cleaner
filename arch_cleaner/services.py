@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -33,15 +34,19 @@ def unescape(text: str) -> str:
     return re.sub(r"\\x([0-9a-f]{2})", lambda m: chr(int(m[1], 16)), text)
 
 
+def folders(root: Path) -> list[Path]:
+    """Katalogi z programami, od najwazniejszego."""
+    home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    return [home / "applications", root / "usr/local/share/applications", root / "usr/share/applications",
+            home / "flatpak/exports/share/applications", root / "var/lib/flatpak/exports/share/applications"]
+
+
 def desktop_name(root: Path, app: str) -> str | None:
     """Nazwa z pliku .desktop; None = nie ma takiego pliku."""
     if not re.fullmatch(r"[\w.-]+", app) or app.startswith("."):
         return None
-    home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
     settings = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    for folder in (home / "applications", root / "usr/local/share/applications", root / "usr/share/applications",
-                   home / "flatpak/exports/share/applications", root / "var/lib/flatpak/exports/share/applications",
-                   settings / "autostart", root / "etc/xdg/autostart"):
+    for folder in (*folders(root), settings / "autostart", root / "etc/xdg/autostart"):
         try:
             text = (folder / f"{app}.desktop").read_text(errors="replace")
         except OSError:
@@ -50,6 +55,28 @@ def desktop_name(root: Path, app: str) -> str | None:
         names = dict(re.findall(r"^Name(?:\[(\w+)\])?\s*=\s*(.+?)\s*$", entry, re.M))
         return names.get(language()) or names.get("") or app
     return None
+
+
+def owner(root: Path, command: str) -> str:
+    """Identyfikator jedynego programu, ktory uruchamia to polecenie; pusty = zaden albo kilka, wiec nie wiadomo.
+
+    Pulpit zapisuje czasem samo polecenie, np. "dolphin" zamiast "org.kde.dolphin"."""
+    found, seen = [], set()
+    for folder in folders(root):
+        for path in sorted(folder.glob("*.desktop")):
+            if path.name in seen:  # wazniejszy katalog przeslania dalsze
+                continue
+            seen.add(path.name)
+            try:
+                entry = path.read_text(errors="replace").partition("[Desktop Entry]")[2].partition("\n[")[0]
+                m = re.search(r"^Exec\s*=\s*(.+)$", entry, re.M)
+                words = shlex.split(m[1]) if m else []
+            except (OSError, ValueError):
+                continue
+            # "wine gra.exe" albo "konsole -e htop" to juz inny program niz samo polecenie.
+            if words and os.path.basename(words[0]) == command and all(w[0:1] in ("%", "-") for w in words[1:]):
+                found.append(path.stem)
+    return found[0] if len(found) == 1 else ""
 
 
 def identify(root: Path, unit: str) -> tuple[str, str]:
@@ -66,13 +93,21 @@ def identify(root: Path, unit: str) -> tuple[str, str]:
             return app, name
     if len(parts) == 1 or len(parts) == 2 and parts[0] in LAUNCHERS:
         app = unescape(parts[-1])
-        return app, app
+        program = owner(root, app)
+        return (program, desktop_name(root, program) or program) if program else (app, app)
     return "", ""
 
 
 def describe(root: Path, units: list[str]) -> list[list[str]]:
     """[[jednostka, identyfikator, nazwa]] bez powtorzen; lista list, bo wynik trafia do pliku JSON."""
-    return [[unit, *identify(root, unit)] for unit in dict.fromkeys(units)]
+    known: dict[str, tuple[str, str]] = {}
+    found = []
+    for unit in dict.fromkeys(units):
+        raw = instance(unit)
+        if raw not in known:
+            known[raw] = identify(root, unit)
+        found.append([unit, *known[raw]])
+    return found
 
 
 def eligible(item: checks.Item | None) -> list[str]:

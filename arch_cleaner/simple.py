@@ -117,7 +117,7 @@ def health_state(item: Item) -> HealthState:
     """Wynik kontroli na ekranie zdrowia. Nieznany poziom nigdy nie udaje dobrego stanu."""
     if item.key == "kernel" and item.level == WARN:  # jedyne ostrzezenie kernela to czekajacy restart
         return HealthState("state_restart", tr("Potrzebny restart"), "health_attention")
-    if item.key in ("network", "services") and item.level == INFO:  # ani awaria, ani potwierdzenie, ze wszystko dziala
+    if item.key in ("network", "services", "dkms") and item.level == INFO:  # ani awaria, ani potwierdzenie, ze wszystko dziala
         return HealthState("state_info", tr("Informacja"), "advanced_scholar")
     return {
         OK: HealthState("state_ok", tr("Stan prawidłowy"), "health_ok"),

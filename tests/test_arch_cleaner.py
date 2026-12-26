@@ -349,6 +349,24 @@ class ServicesTest(Temp):
             for unit, expected in cases.items():
                 self.assertEqual(services.identify(self.root, unit), expected, unit)
 
+    def test_command_name_joins_its_program(self):
+        """Prawdziwy przypadek: app-dolphin@... i app-org.kde.dolphin@... to jeden program."""
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / "home")}):
+            self.desktop("org.kde.dolphin", "Name=Dolphin\nExec=dolphin %u")
+            self.desktop("notatnik", "Name=Notatnik\nExec=wine notepad.exe")
+            self.desktop("htop", "Name=Htop\nExec=konsole -e htop")
+            self.desktop("a", "Name=A\nExec=/usr/bin/dwa --nowe-okno %F")
+            self.desktop("b", 'Name=B\nExec="/opt/x y/dwa"')
+            self.desktop("zepsuty", 'Name=Z\nExec=dolphin "')
+            units = ["app-dolphin@1.service", "app-dolphin@2.service", "app-org.kde.dolphin@3.service"]
+            described = services.describe(self.root, units)
+            self.assertEqual([(g.name, g.units) for g in services.groups(described)], [("Dolphin", units)])
+            for unit in ("wine", "konsole", "dwa", "nieznany"):  # inny program, kilka mozliwych albo zaden: nie zgadujemy
+                self.assertEqual(services.identify(self.root, f"app-{unit}@1.service"), (unit, unit))
+            (self.root / "home/applications").mkdir(parents=True)
+            (self.root / "home/applications/org.kde.dolphin.desktop").write_text("[Desktop Entry]\nName=Moj\nExec=dolphin --split\n")
+            self.assertEqual(services.identify(self.root, units[0]), ("org.kde.dolphin", "Moj"))  # wlasny plik przeslania systemowy, a nie dubluje
+
     def test_groups_keep_every_unit(self):
         apps = [[self.D[0], "org.kde.dolphin", "Dolphin"], ["app-x-y@1.service", "", ""], [self.D[1], "org.kde.dolphin", "Dolphin"],
                 ["app-emu@1.service", "emu", "Dolphin"], ["app-x-y@2.service", "", ""]]
@@ -1085,12 +1103,38 @@ Name            : mesa\nDescription     : Grafika\nInstalled Size  : 90.00 MiB\n
                 for b in facts.blocks(Item(key, key, OK, summary, lines))]
 
     def test_facts_dkms(self):
-        head = ["Moduł", "Wersja", "Kernel", "Architektura", "Stan"]
-        lines = ["hid-xpadneo-v0.11-pre-63/g3acca9f: added", "vmware/26H1u1_25-68, 7.3.11-arch1-2, x86_64: installed (Original modules exist)", "cos niezrozumialego", "a/1, 2, x86_64: built"]
+        head, exist = ["Moduł", "Wersja", "Stan"], "installed (Original modules exist)"
+        lines = ["hid-xpadneo-v0.11-pre-63/g3acca9f: added", f"vmware/26H1u1_25-68, 7.3.11-arch1-2, x86_64: {exist}", "xone/0.5, 6.12.1-lts, x86_64: installed",
+                 "cos niezrozumialego", "xone/0.5, 7.3.11-arch1-2, x86_64: built", "a/1, 7.3.11-arch1-2, aarch64: installed"]
         self.assertEqual(self.advanced_tables("dkms", lines), [
-            ("", head, [["hid-xpadneo-v0.11-pre-63", "g3acca9f", "", "", "added"], ["vmware", "26H1u1_25-68", "7.3.11-arch1-2", "x86_64", "installed (Original modules exist)"]]),
-            "cos niezrozumialego", ("", head, [["a", "1", "2", "x86_64", "built"]])])
-        self.assertEqual(self.advanced_tables("dkms", ["xone: brak dla kernela 7.4", "", "Spróbuj: sudo dkms autoinstall"]), ["xone: brak dla kernela 7.4\n\nSpróbuj: sudo dkms autoinstall"])
+            ("Kernel 7.3.11-arch1-2  •  x86_64", head, [["vmware", "26H1u1_25-68", exist], ["xone", "0.5", "built"]]),
+            ("Kernel 6.12.1-lts  •  x86_64", head, [["xone", "0.5", "installed"]]),
+            ("Kernel 7.3.11-arch1-2  •  aarch64", head, [["a", "1", "installed"]]),
+            ("Bez przypisanego kernela", head, [["hid-xpadneo-v0.11-pre-63", "g3acca9f", "added"]]), "cos niezrozumialego"])
+        for raw in (["xone: brak dla kernela 7.4", "", "Spróbuj: sudo dkms autoinstall"], ["calkiem nowy format | x | y"], ["Error! dkms.conf: Permission denied"]):
+            self.assertEqual(self.advanced_tables("dkms", raw), ["\n".join(raw)])
+
+    def test_dkms_from_real_check(self):
+        """Od odpowiedzi programu dkms do tabel: jeden kernel, dwa kernele, resztki i blad odczytu."""
+        def tables(item):
+            return [(b.title, len(b.rows)) for b in facts.blocks(item) if isinstance(b, versions.Table)]
+        one = "nvidia/620.85, 7.3.11-arch1-2, x86_64: installed\nxone/0.5, 7.3.11-arch1-2, x86_64: installed\n"
+        self.put("usr/lib/modules/7.3.11-arch1-2/pkgbase", "linux")
+        with mock.patch.object(checks.shutil, "which", lambda name: "/usr/bin/" + name):
+            for answer, level, expected in (
+                    ((0, one, ""), OK, [("Kernel 7.3.11-arch1-2  •  x86_64", 2)]),
+                    ((0, one + "xone-v0.4/g1: added\n", ""), INFO, [("Kernel 7.3.11-arch1-2  •  x86_64", 2), ("Bez przypisanego kernela", 1)]),
+                    ((1, "", "Error! cos"), UNKNOWN, []), ((0, "xone/0.5, 7.3.11-arch1-2, x86_64: built\n", ""), WARN, [])):
+                with fake(dkms=answer):
+                    item = checks.dkms(self.root)
+                self.assertEqual((item.level, tables(item)), (level, expected))
+                self.assertEqual(simple.health_state(item), facts.state(item))  # ten sam stan w obu widokach
+                shown = json.dumps([b if isinstance(b, str) else [b.title, *b.rows] for b in facts.blocks(item)], ensure_ascii=False)
+                for word in re.findall(r"\w(?:[\w.-]*\w)?", "\n".join(item.details)):
+                    self.assertIn(word, shown)
+            self.put("usr/lib/modules/6.12.1-lts/pkgbase", "linux-lts")
+            with fake(dkms=(0, one + one.replace("7.3.11-arch1-2", "6.12.1-lts"), "")):
+                self.assertEqual(tables(checks.dkms(self.root)), [("Kernel 7.3.11-arch1-2  •  x86_64", 2), ("Kernel 6.12.1-lts  •  x86_64", 2)])
 
     def test_facts_services(self):
         self.assertEqual(self.advanced_tables("services", ["cups.service (systemowa)", "x@1.service (użytkownika)", "", "Rada: systemctl status", "", "Aplikacje:", "app-a.service"]), [
@@ -1190,7 +1234,7 @@ Name            : mesa\nDescription     : Grafika\nInstalled Size  : 90.00 MiB\n
         self.assertEqual(state("disk", ERROR), ("state_error", "health_error"))
         for strange in (UNKNOWN, "nowy"):
             self.assertEqual(state("cache", strange), ("state_unknown", "health_unknown"))
-        self.assertEqual(simple.health_state(Item("dkms", "", INFO, "")).icon, "state_ok")  # ekran zdrowia bez zmian
+        self.assertEqual(simple.health_state(Item("dkms", "", INFO, "")).icon, "state_info")  # tak samo jak w trybie zaawansowanym
 
     def test_plan(self):
         with self.pacman():
@@ -1667,6 +1711,35 @@ class GuiTest(Temp):
         dialog.show()
         dialog.clear.click()
         self.assertEqual(dialog.result(), 1)
+
+    def test_dkms_same_in_both_views(self):
+        lines = [f"{name}/{version}, {kernel}, x86_64: {state}" for kernel in ("7.3.11-arch1-2", "6.12.1-lts")
+                 for name, version, state in (("nvidia", "620.85.02", "installed"), ("vmware-workstation", "26H1u1_25688693", "installed (Original modules exist)"))]
+        item = Item("dkms", "Moduły DKMS", OK, "2 moduły gotowe", lines, checked_at=1000.0)
+        self.window.show()
+        for size in ((720, 540), (520, 420)):
+            self.window.resize(*size)
+            self.window.use_items([i if i.key != "dkms" else item for i in self.ALL])
+            seen = []
+            with mock.patch.object(checks, "run") as run:
+                for keys in (simple.HEALTH, None):
+                    self.window.open_details(keys, "x")
+                    view = self.window.pages.currentWidget()
+                    self.pick(view, "dkms")
+                    self.settle_layout()
+                    tables = view.blocks.findChildren(health.InfoTable)
+                    seen.append([[t.item(y, x).text() for x in range(3)] for t in tables for y in range(t.rowCount())])
+                    text = self.words(view)
+                    self.assertTrue("Kernel 7.3.11-arch1-2  •  x86_64" in text and "Kernel 6.12.1-lts  •  x86_64" in text and "1970" in text)
+                    self.assertEqual((view.state.text(), view.mascot.name), ("Stan prawidłowy", "health_ok"))
+                    for t in tables:  # kazda komorke da sie zobaczyc w calosci, najwyzej po przewinieciu
+                        self.assertTrue(all(t.columnWidth(x) >= t.sizeHintForColumn(x) for x in range(3)))
+                        self.assertTrue(t.horizontalScrollBar().maximum() > 0 or sum(t.columnWidth(x) for x in range(3)) <= t.viewport().width() + 2)
+                    if size[0] == 520:
+                        self.assertGreater(view.blocks.verticalScrollBar().maximum(), 0)
+                run.assert_not_called()
+            self.assertEqual(seen[0], seen[1])
+            self.assertEqual(len(seen[0]), 4)
 
     def test_unread_bar_looks_like_no_number(self):
         """Pasek bez odczytu nie moze wygladac jak pusty ani jak pelny."""

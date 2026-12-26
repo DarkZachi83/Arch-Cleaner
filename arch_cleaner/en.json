@@ -542,7 +542,6 @@
   "Wymagane uprawnienia administratora": "Administrator privileges required",
   "Rozumiem, że bez punktu powrotu\ntrudno będzie cofnąć tę aktualizację": "I understand that without a restore point\nthis update will be hard to undo",
   "Programy od innych użytkowników. Czekanie pozwala wykryć błąd lub złośliwą zmianę, dlatego nie można go tu pominąć.": "Apps from other users. Waiting helps catch a bug or a malicious change, so it cannot be skipped here.",
-  "Architektura": "Architecture",
   "Data": "Date",
   "Data i identyfikator": "Date and ID",
   "Inne": "Other",
@@ -585,6 +584,7 @@
   "Poczekaj, aż skończy się inna operacja.": "Wait until the other task is finished.",
   "Czyszczę statusy...": "Clearing the states...",
   "Usuwa zapisane statusy błędów. Nie naprawia ani nie uruchamia aplikacji.": "Removes the recorded failed states. It does not fix or start any app.",
-  "Nie udało się wyczyścić statusów: {}": "The states could not be cleared: {}"
+  "Nie udało się wyczyścić statusów: {}": "The states could not be cleared: {}",
+  "Bez przypisanego kernela": "No kernel assigned"
  }
 }
