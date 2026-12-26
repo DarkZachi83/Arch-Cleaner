@@ -25,6 +25,11 @@ NEWS_PAGE = "https://archlinux.org/news/"
 STAGES = ("prepare", "backup", "snapshot", "install", "checks")  # download, package i hooks naleza do install
 
 
+def point_command() -> list[str]:
+    """Sama kopia plikow startowych i migawka, tym samym silnikiem; bez aktualizacji i bez sprzatania."""
+    return ["pkexec", ENGINE, "--window", "--backup-only", "--lang", language()]
+
+
 def command(allow_no_snapshot: bool) -> list[str]:
     return ["pkexec", ENGINE, "--window", "--lang", language(), *(["--no-snapshot-ok"] if allow_no_snapshot else [])]
 
@@ -90,6 +95,11 @@ class Progress:
     reboot: bool = False
     log: str = ""
     seen: set[str] = field(default_factory=set)  # etapy, ktore naprawde sie odbyly
+    job: str = "update"               # "point" = tylko punkt powrotu
+    copy: str = ""                    # nazwa kopii plikow startowych, sprawdzonej i zapisanej
+    snapshot: bool = False            # narzedzie zglosilo zapis migawki
+    point: dict | None = None         # lista odczytana zaraz potem
+    point_at: float = 0
 
 
 # Jaka czesc calej aktualizacji jest gotowa na poczatku kazdego etapu. To podzial planu, nie czasu:
@@ -156,6 +166,15 @@ class Reader:
             s.text = tr("Instaluję: {} ({} z {})", e["package"], done, total)
             s.lines.append(f"      {s.text}")
             self.reach(self.part("install", "hooks", done, total))
+        elif kind == "job":
+            s.job = str(e["name"])
+        elif kind == "copy":
+            s.copy = str(e["archive"])
+        elif kind == "snapshot":
+            s.snapshot = True
+        elif kind == "point":
+            if isinstance(e["data"]["snapshots"], list):
+                s.point, s.point_at = e["data"], float(e["at"])
         elif kind == "result":
             s.changed, s.problems, s.reboot, s.log = int(e["changed"]), int(e["problems"]), bool(e["reboot"]), str(e["log"])
         elif kind == "end":

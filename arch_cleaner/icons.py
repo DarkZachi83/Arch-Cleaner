@@ -40,6 +40,8 @@ FALLBACK = {
     "snapshot_protected": ("object-locked", QStyle.SP_FileIcon),
     "snapshot_recent": ("clock", QStyle.SP_FileIcon),
     "snapshot_old": ("document-open-recent", QStyle.SP_FileIcon),
+    "snapshot_create": ("document-save", QStyle.SP_DialogSaveButton),
+    "snapshot_saved": ("emblem-ok", QStyle.SP_DialogApplyButton),
     "theme_light": ("weather-clear", QStyle.SP_FileIcon),
     "theme_dark": ("weather-clear-night", QStyle.SP_FileIcon),
     "back": ("go-previous", QStyle.SP_ArrowBack),

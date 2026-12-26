@@ -672,6 +672,52 @@ class ProgressTest(Temp):
         self.feed('{"event":"stage","name":"checks"}\n{"event":"end","code":3}\n')
         self.assertEqual(update.Reader(self.root / "p").read().percent, 90)
 
+    ROW = {"name": "2026-12-26_17-15-09", "text": "O", "role": "newest", "archive": "boot-2026-12-26_17-15-00.tar.gz", "archive_bytes": 1}
+
+    def saved(self, *events, **row):
+        """Wynik zapisu z samych zdarzen silnika."""
+        reader = update.Reader(self.root / "p")
+        for event in events:
+            if event == "point":
+                event = {"event": "point", "at": 1000, "data": {"keep": 5, "tool": "timeshift-btrfs", "blocked": "", "stray": [], "snapshots": [{**self.ROW, **row}]}}
+            reader.apply(event)
+        return restore.saved(reader.state)
+
+    def test_saved_point(self):
+        job, backup, snap = {"event": "job", "name": "point"}, {"event": "stage", "name": "backup"}, {"event": "stage", "name": "snapshot"}
+        copy, made, bad = {"event": "copy", "archive": self.ROW["archive"]}, {"event": "snapshot", "tool": "x"}, {"event": "line", "text": "  ✗ Powod bledu"}
+        full = self.saved(job, backup, copy, snap, made, "point")
+        self.assertEqual((full.level, full.icon, full.name), (OK, "snapshot_saved", "2026-12-26_17-15-09"))
+        self.assertEqual(full.lines, ["Migawka: 2026-12-26_17-15-09", "Kopia plików startowych: potwierdzona"])
+        cases = (  # zielony wynik tylko przy obu potwierdzonych elementach
+            ((job, backup, copy, snap, made, "point"), {"role": "incomplete"}, WARN, "kopia plików startowych nie została potwierdzona"),
+            ((job, backup, copy, snap, made, "point"), {"role": "baseline"}, WARN, "nie została potwierdzona"),  # tej skrypt nie sprawdza
+            ((job, backup, copy, snap, made, "point"), {"archive": "boot-2026-12-26_17-15-01.tar.gz"}, UNKNOWN, "Nie udało się potwierdzić"),  # sasiedni czas to nie ona
+            ((job, backup, copy, snap, made), {}, UNKNOWN, "Nie udało się potwierdzić"),
+            ((job, backup, copy, snap, bad), {}, ERROR, "Migawka nie powstała"), ((job, backup, bad), {}, ERROR, "Punkt powrotu nie powstał"),
+            ((job, bad), {}, ERROR, "nie powstał"), ((job, backup, copy), {}, UNKNOWN, "Nie udało się potwierdzić"),
+            ((backup, copy), {}, WARN, "Bez migawki"), ((backup, bad), {}, ERROR, "nie powstał"))
+        for events, row, level, title in cases:
+            found = self.saved(*events, **row)
+            self.assertEqual(found.level, level, (events, row))
+            self.assertIn(title, found.title)
+            self.assertNotEqual(found.icon, "snapshot_saved")
+            if bad in events:
+                self.assertIn("Powod bledu", found.lines)
+        self.assertIsNone(self.saved(bad))  # aktualizacja, ktora nie doszla do kopii
+        self.assertIn("26.12.2026  17:15", self.saved(job, backup, copy, snap, made, "point", name="12").lines[0])  # Snapper ma numery
+        for wrong in ({"event": "point"}, {"event": "point", "at": 1, "data": {}}, {"event": "point", "at": 1, "data": {"snapshots": 5}}):
+            path = self.put("zle", json.dumps(wrong) + "\n") or self.root / "zle"
+            self.assertIsNone(update.Reader(path).read().point)
+
+    def test_point_uses_the_same_engine(self):
+        self.assertEqual(update.point_command(), ["pkexec", update.ENGINE, "--window", "--backup-only", "--lang", "pl"])
+        engine = (Path(__file__).resolve().parent.parent / "scripts/system-update.sh").read_text()
+        manual = engine.split("if (( BACKUP_ONLY && WINDOW )); then\n    backup_boot")[1].split("fi")[0]
+        self.assertEqual(manual.split(), ["create_snapshot", "return", "0"])  # bez aktualizacji, porzadkow i usuwania
+        self.assertLess(engine.index("  preflight\n  if (( WINDOW ))"), engine.index("if (( BACKUP_ONLY && WINDOW )); then\n    backup_boot"))
+        self.assertIn('  backup_boot\n  create_snapshot\n  upgrade\n', engine)  # kolejnosc aktualizacji bez zmian
+
     def test_verdicts(self):
         def title(**kw):
             return update.verdict(update.Progress(**kw))[1]
@@ -828,7 +874,7 @@ class LanguageTest(Temp):
     FILES = [Path(__file__).resolve().parent.parent / p for p in (
         "arch_cleaner/checks.py", "arch_cleaner/state.py", "arch_cleaner/app.py", "arch_cleaner/__main__.py",
         "arch_cleaner/simple.py", "arch_cleaner/gui.py", "arch_cleaner/update.py", "arch_cleaner/updater.py",
-        "arch_cleaner/restore.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/usage.py", "arch_cleaner/switch.py", "arch_cleaner/table.py", "arch_cleaner/versions.py", "arch_cleaner/facts.py", "arch_cleaner/services.py", "arch_cleaner/aur.py", "arch_cleaner/theme.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
+        "arch_cleaner/restore.py", "arch_cleaner/saved.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/usage.py", "arch_cleaner/switch.py", "arch_cleaner/table.py", "arch_cleaner/versions.py", "arch_cleaner/facts.py", "arch_cleaner/services.py", "arch_cleaner/aur.py", "arch_cleaner/theme.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
 
     def setUp(self):
         super().setUp()
@@ -2162,9 +2208,9 @@ class GuiTest(Temp):
 
     def wait_restore(self):
         end = time.time() + 5
-        while self.window.restorer.process is not None and time.time() < end:
+        while self.window.restorer.busy and time.time() < end:
             self.app.processEvents()
-        self.assertIsNone(self.window.restorer.process)
+        self.assertFalse(self.window.restorer.busy)
 
     def test_restore_list_marks_only_old(self):
         view, _ = self.open_restore()
@@ -2183,6 +2229,165 @@ class GuiTest(Temp):
                 ("2026-12-24_13-09", "kept"), ("2026-12-25_19-22", "kept"), ("2026-12-25_19-42", "newest"), ("2026-12-26_10-53", "newest"), *extra]
         return {"keep": 5, "tool": "timeshift-btrfs", "blocked": blocked, "stray": [], "snapshots": [
             {"name": f"{d}-09", "text": "O", "role": role, "archive": f"boot-{d}-00.tar.gz", "archive_bytes": 1} for d, role in rows]}
+
+    # --------------------------------------------------- tworzenie migawki
+    COPY = "boot-2026-12-26_17-15-00.tar.gz"
+
+    def open_points(self, data=None):
+        view = self.window.restorer
+        self.window.show()
+        self.window.resize(720, 560)
+        self.window.pages.setCurrentWidget(view)
+        self.put("engine")
+        view.open(None)
+        view.show_data(data or self.mock_points())
+        view.sync()
+        self.app.processEvents()
+        return view
+
+    def after(self, role="newest"):
+        return self.mock_points(extra=[("2026-12-26_17-15", role)])
+
+    def create(self, view, events, start="exit 0", agree=True):
+        """Silnik udaje polecenie, ktore zapisuje podane zdarzenia; prawdziwy nigdy sie nie uruchamia."""
+        self.put("script", "\n".join(json.dumps(e, ensure_ascii=False) for e in events) + "\n")
+        run = ["sh", "-c", f"cat {self.root}/script > {self.root}/progress.jsonl; {start}"]
+        with mock.patch.object(update, "point_command", lambda: run), mock.patch.object(type(view), "agreed_to_create", return_value=agree) as asked, \
+             mock.patch.object(update, "running", lambda: False):
+            view.create_button.click()
+            view.create_button.click()  # drugie klikniecie nic nie robi
+            busy = view.busy
+            self.wait_restore()
+        self.settle_layout()
+        self.assertEqual(asked.call_count, 1 if agree else 2)
+        return busy
+
+    def good_events(self, data):
+        return [{"event": "job", "name": "point"}, {"event": "stage", "name": "backup"}, {"event": "copy", "archive": self.COPY}, {"event": "stage", "name": "snapshot"},
+                {"event": "snapshot", "tool": "x"}, {"event": "point", "at": 1000, "data": data}, {"event": "end", "code": 0}]
+
+    def test_create_snapshot(self):
+        view = self.open_points()
+        self.assertTrue(view.create_button.isVisible() and view.create_button.isEnabled())
+        for name in ("2026-12-23_21-16-09", "2026-12-24_12-46-09"):  # inny wybor niz domyslny
+            row = next(n for n, p in enumerate(view.points) if p.name == name)
+            view.table.item(row, 0).setCheckState(gui.Qt.Checked if name.startswith("2026-12-24") else gui.Qt.Unchecked)
+        before = {p.name for p in view.chosen()}
+        self.assertTrue(self.create(view, self.good_events(self.after())))
+        self.assertTrue(view.saved.isVisible())
+        self.assertEqual((view.saved.level, view.saved.title.text()), (OK, "Punkt powrotu został utworzony"))
+        self.assertIn("2026-12-26_17-15-09", view.saved.text.text())
+        self.assertEqual((len(view.points), {p.name for p in view.chosen()}), (9, before))  # nowa lista, wybor czlowieka bez zmian
+        self.assertEqual((view.points[0].name, view.points[0].protected), ("2026-12-26_17-15-09", True))  # ochrona wedlug skryptu
+        item = next(i for i in self.window.items if i.key == "snapshots")
+        self.assertEqual((item.checked_at, "9 migawek" in item.summary), (1000.0, True))
+        self.assertTrue(view.table.isVisible() and view.create_button.isEnabled())
+        self.with_theme()
+        self.window.switch.buttons[theme.DARK].click()
+        self.app.processEvents()
+        behind = theme.mix(view.palette().window().color(), theme.state_color(OK), 0.10)
+        self.assertGreaterEqual(theme.contrast(switch.QColor(theme.state_color(OK)), behind), 4.5)
+        view.open(None)
+        self.assertFalse(view.saved.isVisible())  # stary sukces nie udaje nowego
+
+    def test_create_snapshot_problems(self):
+        good = self.good_events(self.after())
+        bad = {"event": "line", "text": "  ✗ Powod bledu"}
+        end = {"event": "end", "code": 1}
+        cases = ((good[:4] + [bad, end], ERROR, False), (good[:5] + [good[-1]], UNKNOWN, False), (good[:1] + [bad, end], ERROR, True),
+                 (self.good_events(self.after("incomplete")), WARN, True), (self.good_events(self.mock_points()), UNKNOWN, True))
+        for events, level, loaded in cases:
+            view = self.open_points()
+            self.create(view, events)
+            self.assertEqual((view.saved.isVisible(), view.saved.level, view.loaded), (True, level, loaded), events[-2])
+            self.assertTrue(view.intro.text())
+        for code, text in ((126, "Anulowano"), (127, "nie przyjął hasła"), (5, "Trwa aktualizacja"), (1, "Nie udało się rozpocząć")):
+            view = self.open_points()
+            view.saved.show_saved(None)
+            self.create(view, [], f"exit {code}")
+            self.assertIn(text, view.result.text())
+            self.assertTrue(view.loaded and not view.saved.isVisible() and view.create_button.isEnabled())
+        view = self.open_points()
+        self.assertFalse(self.create(view, [], agree=False))  # zgoda odmowiona: nic nie ruszylo
+
+    def test_create_needs_a_tool_and_a_list(self):
+        view = self.open_points({**self.mock_points(), "tool": "none"})
+        self.assertFalse(view.create_button.isEnabled())
+        self.assertIn("Timeshift", view.intro.text())
+        view = self.open_points({**self.mock_points(), "snapshots": []})  # pusta lista to nie blad
+        self.assertTrue(view.create_button.isVisible() and view.create_button.isEnabled())
+        view.open(None)
+        self.assertFalse(view.create_button.isVisible())
+        with mock.patch.object(update, "point_command") as command:
+            view.create()
+            command.assert_not_called()
+
+    def test_nothing_creates_by_itself(self):
+        view = self.open_points()
+        with mock.patch.object(update, "point_command") as command, mock.patch.object(type(view), "agreed_to_create") as asked:
+            self.with_theme()
+            for mode in (theme.DARK, theme.LIGHT):
+                self.window.switch.buttons[mode].click()
+            self.window.refresh()
+            self.settle()
+            self.window.switch_language()
+            self.settle()
+            command.assert_not_called()
+            asked.assert_not_called()
+
+    def test_window_opened_while_creating(self):
+        self.put("progress.jsonl", '{"event":"job","name":"point"}\n{"event":"stage","name":"backup"}\n')
+        with mock.patch.object(gui, "update_in_progress", lambda: True), mock.patch.object(update, "running", lambda: True):
+            other = gui.Window()
+            self.addCleanup(other.close)
+            view = other.restorer
+            self.assertIs(other.pages.currentWidget(), view)
+            self.assertTrue(view.creating and not other.updater.working)
+            self.assertIn("Kopiuję pliki startowe", view.work_text.text())
+            view.timer.stop()
+
+    def test_create_small_window(self):
+        view = self.open_points()
+        self.create(view, self.good_events(self.after("incomplete")))
+        self.window.resize(520, 420)
+        self.settle_layout()
+        for part in (view.create_button, view.main_button, view.back_button):
+            self.assertTrue(self.window.rect().contains(QRect(part.mapTo(self.window, QPoint(0, 0)), part.size())))
+            self.assertGreaterEqual(part.width(), part.minimumSizeHint().width())
+        for label in (view.saved.title, view.saved.text):
+            self.assertGreaterEqual(label.height(), label.heightForWidth(label.width()))
+        self.assertGreater(view.table.viewport().height(), 60)
+        self.assertLessEqual(view.table.geometry().bottom(), view.create_button.y())  # nic na siebie nie nachodzi
+        view.saved.show_saved(None)  # tak samo jak na poczatku tworzenia
+        view.creating = True
+        view.sync()
+        self.settle_layout()
+        self.assertLessEqual(view.vial.geometry().bottom(), view.work_text.y())
+        self.assertLessEqual(view.work_text.geometry().bottom(), view.back_button.y())
+        view.creating = False
+
+    def test_update_shows_point_separately(self):
+        view = self.window.updater
+        self.window.show()
+        self.window.resize(720, 560)
+        result = {"event": "result", "changed": 3, "problems": 0, "reboot": 0, "log": "x"}
+        stage = {"event": "stage", "name": "backup"}
+        good = [stage, *self.good_events(self.after())[2:6]]
+        cases = (([*good, {"event": "stage", "name": "download"}, result, {"event": "end", "code": 0}], OK, "Aktualizacja zakończona"),
+                 ([*good, {"event": "stage", "name": "download"}, {"event": "end", "code": 1}], OK, "Nie uruchamiaj ponownie komputera"),  # punkt jest mimo bledu aktualizacji
+                 ([stage, good[1], {"event": "stage", "name": "download"}, result, {"event": "end", "code": 0}], WARN, "Aktualizacja zakończona"),  # swiadomie bez migawki
+                 ([*good[:3], {"event": "end", "code": 1}], ERROR, "Aktualizacja się nie rozpoczęła"), ([result, {"event": "end", "code": 0}], None, "Komputer jest już aktualny" ))
+        for events, level, title in cases:
+            self.put("progress.jsonl", "\n".join(map(json.dumps, events)).replace('"changed": 3', '"changed": 0' if level is None else '"changed": 3') + "\n")
+            self.window.pages.setCurrentWidget(view)
+            with mock.patch.object(self.window, "refresh"):
+                view.watch()
+            self.settle_layout()
+            self.assertEqual(view.work_title.text(), title)
+            self.assertEqual((view.saved.isVisible(), view.saved.level if level else ""), (level is not None, level or ""))
+            self.assertEqual(view.mascot.isVisible(), view.details.isHidden())
+            self.assertIn("zapisano 2026-12-26_17-15-09" if level == OK else "", view.steps["snapshot"].text())
+        self.assertIn("9 migawek", next(i for i in state.load() if i.key == "snapshots").summary)
 
     def test_restore_first_screen(self):
         self.window.show()

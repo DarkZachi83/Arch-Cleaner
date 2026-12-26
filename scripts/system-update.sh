@@ -7,6 +7,7 @@
 #
 # Dla okna (arch-cleaner gui), przez pkexec: --window uruchamia aktualizacje jako usluge
 # systemowa, ktora nie zalezy od okna i zapisuje postep w /run/arch-cleaner/progress.jsonl.
+# --window --backup-only robi w ten sposob sama kopie /boot i migawke, bez aktualizacji.
 # Pytan wtedy nie ma: zgode zbiera okno, a nietypowe sytuacje zatrzymuja prace przed zmianami.
 #
 # Kody wyjscia: 0 = OK / brak aktualizacji, 1 = blad, 2 = anulowano,
@@ -54,6 +55,7 @@ REBOOT=0
 readonly IMPORTANT='(linux(-lts|-zen|-hardened)?|linux-firmware[^ ]*|systemd|glibc|mkinitcpio|pacman|nvidia[^ ]*|mesa|btrfs-progs|cryptsetup)'
 STEP1='' STEP2=''
 WINDOW=0                # 1 = praca dla okna, bez pytan
+BACKUP_ONLY=0           # 1 = tylko kopia /boot i migawka
 ALLOW_NO_SNAPSHOT=0     # zgoda z okna na aktualizacje bez migawki
 readonly RUN_DIR='/run/arch-cleaner'
 readonly PROGRESS="$RUN_DIR/progress.jsonl"
@@ -384,6 +386,7 @@ backup_boot() {
   sync -f "$ARCHIVE" || fail 'Nie udało się zapisać kopii na dysk.' 'Could not write the backup to disk.'
   ok "Kopia zgodna z oryginałem ($(du -h "$ARCHIVE" | cut -f1))" "The backup matches the original ($(du -h "$ARCHIVE" | cut -f1))"
   note "$ARCHIVE"
+  emit event copy archive "${ARCHIVE##*/}"
 }
 
 create_snapshot() {
@@ -403,8 +406,23 @@ create_snapshot() {
       [[ "$SNAPPER_NUMBER" =~ ^[0-9]+$ ]] || failed=1
       say "  Snapper: $SNAPPER_NUMBER" ;;
   esac
+  if (( failed && WINDOW && BACKUP_ONLY )); then fail 'Tworzenie migawki nie powiodło się.' 'Creating the snapshot failed.'; fi
   (( ! failed )) || fail 'Tworzenie migawki nie powiodło się. Aktualizacja zablokowana.' 'Creating the snapshot failed. The update is blocked.'
   ok 'Migawka gotowa — od tej chwili można wrócić do obecnego stanu.' 'Snapshot ready — from now on you can return to the current state.'
+  report_point
+}
+
+# Dla okna: prawdziwa lista po zapisie. Okno znajdzie w niej nowa migawke po nazwie kopii z jej opisu.
+# To tylko odczyt; gdy sie nie uda, okno powie, ze zapisu nie potwierdzono, a praca idzie dalej.
+report_point() {
+  (( WINDOW )) || return 0
+  local data=''
+  emit event snapshot tool "$TOOL"
+  if [[ -f "$RETENTION_SCRIPT" ]] && command -v python3 >/dev/null; then
+    data="$(timeout 120 python3 "$RETENTION_SCRIPT" --lang "$UI_LANG" --json 2>>"$LOG_FILE" | tail -n 1)" || data=''
+  fi
+  if [[ "$data" == '{'*'}' ]]; then printf '{"event":"point","at":%s,"data":%s}\n' "$(date +%s)" "$data" >> "$PROGRESS"
+  else info 'Nie udało się odczytać listy migawek, więc zapis nie jest potwierdzony.' 'The list of snapshots could not be read, so the snapshot is not confirmed.'; fi
 }
 
 upgrade() {
@@ -627,14 +645,17 @@ summary() {
 
 # Uruchamia te sama aktualizacje jako usluge systemowa i od razu wraca do okna.
 launch_for_window() {
-  local user='' args=(--window-run --lang "$UI_LANG")
+  local user='' args=(--window-run --lang "$UI_LANG") what='Arch Cleaner: aktualizacja systemu'
+  if (( BACKUP_ONLY )); then args+=(--backup-only); what='Arch Cleaner: punkt powrotu'; fi
   if (( ALLOW_NO_SNAPSHOT )); then args+=(--no-snapshot-ok); fi
   if [[ "${PKEXEC_UID:-}" =~ ^[0-9]+$ ]]; then user="$(id -nu "$PKEXEC_UID" 2>/dev/null || true)"; fi
   if systemctl is-active --quiet "$UNIT.service"; then echo "$(t 'Aktualizacja już trwa.' 'An update is already running.')" >&2; exit 5; fi
   install -d -m 755 -- "$RUN_DIR"
   install -m 644 /dev/null "$PROGRESS"
+  # Okno otwarte w trakcie musi wiedziec, ze to nie aktualizacja.
+  if (( BACKUP_ONLY )); then echo '{"event":"job","name":"point"}' > "$PROGRESS"; fi
   # Przy wylaczaniu komputera system czeka na koniec: SIGCONT niczego nie przerywa.
-  systemd-run --quiet --collect --unit="$UNIT" --description='Arch Cleaner: aktualizacja systemu' \
+  systemd-run --quiet --collect --unit="$UNIT" --description="$what" \
     --property=KillSignal=SIGCONT --property=TimeoutStopSec=30min --setenv=SUDO_USER="$user" \
     "$(readlink -f -- "$0")" "${args[@]}"
 }
@@ -643,7 +664,7 @@ main() {
   local mode='' question=()
   while (( $# )); do
     case "$1" in
-      --backup-only) mode="$1" ;;
+      --backup-only) BACKUP_ONLY=1 ;;
       --window|--window-run) mode="$1" ;;
       --no-snapshot-ok) ALLOW_NO_SNAPSHOT=1 ;;
       --lang) UI_LANG="${2:-}"; [[ "$UI_LANG" == pl || "$UI_LANG" == en ]] || { echo '--lang pl|en' >&2; exit 1; }; shift ;;
@@ -670,7 +691,12 @@ main() {
   if (( WINDOW )) && [[ "$TOOL" == none ]] && (( ! ALLOW_NO_SNAPSHOT )); then
     fail 'Nie można zrobić migawki, a okno nie dało zgody na aktualizację bez niej.' 'A snapshot is not possible and the window gave no consent to update without one.'
   fi
-  if [[ "$mode" == '--backup-only' ]]; then
+  if (( BACKUP_ONLY && WINDOW )); then
+    backup_boot
+    create_snapshot
+    return 0
+  fi
+  if (( BACKUP_ONLY )); then
     header 'Kopia przed zmianami' 'Backup before changes'
     note 'Pakiety z AUR mogą budować moduły kernela i initramfs, więc punkt powrotu się przydaje.' 'AUR packages can rebuild kernel modules and the initramfs, so a way back is useful.'
     if [[ "$TOOL" == none ]]; then

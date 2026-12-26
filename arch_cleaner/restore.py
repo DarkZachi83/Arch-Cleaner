@@ -6,6 +6,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from . import checks
 from .i18n import language, tr
 
 SCRIPT = "/usr/local/sbin/arch-retention.py"
@@ -61,6 +62,45 @@ def points(data: dict) -> list[Point]:
         found.append(Point(s["name"], s["archive"], when(s["name"], s["archive"], s["text"]), note, icon,
                            role in ("newest", "baseline"), free, free and role == "candidate"))
     return found
+
+
+@dataclass
+class Saved:
+    """Co naprawde zapisano. Zielony wynik wymaga migawki i sprawdzonej kopii, obu z odczytu po zapisie."""
+    level: str
+    icon: str
+    title: str
+    lines: list[str]
+    name: str = ""  # migawka znaleziona na liscie
+
+
+def saved(p) -> Saved | None:
+    """Wynik etapu "punkt powrotu" z postepu silnika (update.Progress); None = etap sie nie zaczal.
+
+    Nowa migawke wskazuje nazwa kopii, ktora silnik wpisal w jej opis. Czas ani kolejnosc na liscie nic tu nie znacza."""
+    reason = next((line.strip().removeprefix("✗").strip() for line in reversed(p.lines) if line.strip().startswith("✗")), "")
+    why = [reason] if reason else []
+    if not p.copy:
+        if p.job != "point" and "backup" not in p.seen:
+            return None
+        return Saved(checks.ERROR, "state_error", tr("Punkt powrotu nie powstał"), why or [tr("Przyczyna jest nieznana.")])
+    copy = tr("Kopia plików startowych: {}", p.copy)
+    rows = [s for s in (p.point or {}).get("snapshots", []) if isinstance(s, dict) and s.get("archive") == p.copy]
+    if len(rows) == 1:
+        name, role = str(rows[0]["name"]), rows[0]["role"]
+        shown = tr("Migawka: {}", name if STAMP.search(name) else f"{name}  ({when(name, p.copy, '')})")
+        if role in ("newest", "kept", "candidate"):  # skrypt sprawdzil sume kontrolna kopii
+            return Saved(checks.OK, "snapshot_saved", tr("Punkt powrotu został utworzony"), [shown, tr("Kopia plików startowych: potwierdzona")], name)
+        return Saved(checks.WARN, "state_attention", tr("Migawka utworzona; kopia plików startowych nie została potwierdzona"), [shown, copy, *why], name)
+    if p.snapshot:
+        return Saved(checks.UNKNOWN, "state_unknown", tr("Nie udało się potwierdzić zapisu"),
+                     [tr("Migawka została zgłoszona jako gotowa, ale nie widać jej na odczytanej liście.") if p.point is not None else
+                      tr("Migawka została zgłoszona jako gotowa, ale nie udało się odczytać listy. Odczytaj punkty powrotu jeszcze raz."), copy, *why])
+    if "snapshot" in p.seen:
+        return Saved(checks.ERROR, "state_error", tr("Migawka nie powstała"), [tr("Zapisano samą kopię plików startowych: {}", p.copy), *why])
+    if p.job == "point":
+        return Saved(checks.UNKNOWN, "state_unknown", tr("Nie udało się potwierdzić zapisu"), [copy, *why])
+    return Saved(checks.WARN, "state_attention", tr("Bez migawki"), [tr("Zapisano samą kopię plików startowych: {}", p.copy)])
 
 
 @dataclass

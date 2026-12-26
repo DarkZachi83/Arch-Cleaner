@@ -39,6 +39,8 @@
     <file>icons/24/menu_advanced.png</file>
     <file>icons/24/menu_terminal.png</file>
     <file>icons/24/menu_language.png</file>
+    <file>icons/24/snapshot_create.png</file>
+    <file>icons/24/snapshot_saved.png</file>
     <file>icons/32/app.png</file>
     <file>icons/32/updates.png</file>
     <file>icons/32/free_space.png</file>
@@ -61,6 +63,8 @@
     <file>icons/32/menu_advanced.png</file>
     <file>icons/32/menu_terminal.png</file>
     <file>icons/32/menu_language.png</file>
+    <file>icons/32/snapshot_create.png</file>
+    <file>icons/32/snapshot_saved.png</file>
     <file>icons/40/app.png</file>
     <file>icons/40/updates.png</file>
     <file>icons/40/free_space.png</file>
@@ -94,6 +98,8 @@
     <file>icons/40/menu_advanced.png</file>
     <file>icons/40/menu_terminal.png</file>
     <file>icons/40/menu_language.png</file>
+    <file>icons/40/snapshot_create.png</file>
+    <file>icons/40/snapshot_saved.png</file>
     <file>icons/48/app.png</file>
     <file>icons/48/updates.png</file>
     <file>icons/48/free_space.png</file>
@@ -127,6 +133,8 @@
     <file>icons/48/menu_advanced.png</file>
     <file>icons/48/menu_terminal.png</file>
     <file>icons/48/menu_language.png</file>
+    <file>icons/48/snapshot_create.png</file>
+    <file>icons/48/snapshot_saved.png</file>
     <file>icons/64/app.png</file>
     <file>icons/64/updates.png</file>
     <file>icons/64/free_space.png</file>
@@ -160,6 +168,8 @@
     <file>icons/64/menu_advanced.png</file>
     <file>icons/64/menu_terminal.png</file>
     <file>icons/64/menu_language.png</file>
+    <file>icons/64/snapshot_create.png</file>
+    <file>icons/64/snapshot_saved.png</file>
     <file>icons/96/app.png</file>
     <file>icons/96/updates.png</file>
     <file>icons/96/free_space.png</file>
@@ -185,6 +195,8 @@
     <file>icons/96/clean_orphans.png</file>
     <file>icons/96/clean_cache.png</file>
     <file>icons/96/clean_foreign.png</file>
+    <file>icons/96/snapshot_create.png</file>
+    <file>icons/96/snapshot_saved.png</file>
     <file>icons/128/app.png</file>
     <file>icons/128/updates.png</file>
     <file>icons/128/free_space.png</file>
@@ -241,6 +253,7 @@
     <file>mascot/clean_rest.png</file>
     <file>mascot/root_guardian.png</file>
     <file>mascot/advanced_scholar.png</file>
+    <file>mascot/snapshot_saving.png</file>
     <file>mascot/updates_ready.png</file>
     <file>mascot/updates_waiting.png</file>
   </qresource>

@@ -59,6 +59,8 @@ consent and password, makes a backup and a restore point, and then installs. AUR
 
 - **Restore points** lists the snapshots and deletes the ones you choose, with the same rules as the terminal: the 2 newest,
   the baseline and other programs' snapshots are protected. You see the exact list and confirm it with your password.
+  **Create snapshot** saves the current state together with a backup of the boot files, with the same engine as before an update.
+  "The restore point has been created" appears only when both were found and checked afterwards; the update result shows it too.
 
 <p align="center"><img src="docs/img/gui-restore-en.png" width="620" alt="Restore points: a table with dates and states; protected ones have a padlock instead of a checkbox"></p>
 
@@ -168,7 +170,7 @@ python -m unittest discover -s tests     # window tests run when python-textual 
 - `arch_cleaner/app.py` – the terminal version (Textual)
 - `arch_cleaner/gui.py`, `simple.py` – the window (PySide6) and its plain-language texts
 - `arch_cleaner/update.py`, `updater.py`, `vial.py` – updating from the window: logic, screens, progress vial
-- `arch_cleaner/restore.py`, `restorer.py` – restore points in the window: logic, screen
+- `arch_cleaner/restore.py`, `restorer.py`, `saved.py` – restore points in the window: logic, screen, result of saving
 - `arch_cleaner/space.py`, `spacer.py`, `scripts/arch-space.py` – freeing up space from the window: logic, screen, root script
 - `arch_cleaner/background.py` – how root scripts work for the window: events, log, lock
 - `arch_cleaner/health.py`, `usage.py`, `versions.py` – categories with details ("Computer health", "Free up space", "Updates"),
@@ -252,6 +254,8 @@ i hasło, robi kopię i punkt powrotu, a potem instaluje. AUR, Flatpak i pliki `
 
 - **Punkty powrotu** pokazują migawki i usuwają wybrane, na zasadach z terminala: 2 najnowsze, bazowa i migawki innych
   programów są chronione. Widzisz dokładną listę i potwierdzasz ją hasłem.
+  **Utwórz migawkę** zapisuje obecny stan razem z kopią plików startowych, tym samym silnikiem co przed aktualizacją.
+  „Punkt powrotu został utworzony” pojawia się tylko, gdy oba elementy znaleziono i sprawdzono po zapisie. Widać to też w wyniku aktualizacji.
 
 <p align="center"><img src="docs/img/gui-restore.png" width="620" alt="Punkty powrotu: tabela z datami i stanami; chronione mają kłódkę zamiast kratki"></p>
 
@@ -361,7 +365,7 @@ python -m unittest discover -s tests     # testy okna działają, gdy jest pytho
 - `arch_cleaner/app.py` – wersja terminalowa (Textual)
 - `arch_cleaner/gui.py`, `simple.py` – okno (PySide6) i jego teksty zwykłym językiem
 - `arch_cleaner/update.py`, `updater.py`, `vial.py` – aktualizacja z okna: logika, ekrany, fiolka postępu
-- `arch_cleaner/restore.py`, `restorer.py` – punkty powrotu w oknie: logika, ekran
+- `arch_cleaner/restore.py`, `restorer.py`, `saved.py` – punkty powrotu w oknie: logika, ekran, wynik zapisu
 - `arch_cleaner/space.py`, `spacer.py`, `scripts/arch-space.py` – zwalnianie miejsca z okna: logika, ekran, skrypt administratora
 - `arch_cleaner/background.py` – jak skrypty administratora pracują dla okna: zdarzenia, log, blokada
 - `arch_cleaner/health.py`, `usage.py`, `versions.py` – kategorie ze szczegółami („Zdrowie komputera”, „Zwolnij miejsce”,

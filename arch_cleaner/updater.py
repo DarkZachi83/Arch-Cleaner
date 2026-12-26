@@ -12,10 +12,11 @@ from PySide6.QtWidgets import (
     QCheckBox, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from . import checks, update
+from . import checks, restore, state, update
 from .health import BlockArea, MascotView
 from .i18n import plural, tr
 from .icons import IconManager, IconView
+from .saved import SavedBox
 from .theme import link, tint
 from .vial import MagicProgressIndicator
 
@@ -49,6 +50,7 @@ class NewsTask(QRunnable):
         self.signals.done.emit(found)
 
 
+RESULT_MIN, RESULT_MAX = 110, 240  # Archibald na ekranie wyniku
 HEAD_ICON = 48  # px, przed skalowaniem ekranu
 GUARDIAN_MIN, GUARDIAN_MAX = 100, 300  # ponizej minimum straznik ustepuje miejsca tekstowi
 CORNER = 90  # px przy prawej krawedzi tytulu: tam jest przelacznik motywu
@@ -80,6 +82,7 @@ class UpdateView(QWidget):
         self.icons = icons
         self.reader: update.Reader | None = None
         self.shown_lines = 0
+        self.finished_work = False  # widac wynik, a nie postep
         self.quiet_since = 0.0
         self.stamp = runtime_stamp()
         self.process: QProcess | None = None
@@ -223,7 +226,12 @@ class UpdateView(QWidget):
         self.process.deleteLater()
         self.process = None
         # 5 = aktualizacja juz trwa, wiec ja pokaz; ale zakonczony zapis nie moze udawac nowego wyniku.
-        stale = code == 5 and update.Reader(update.PROGRESS).read().code is not None
+        now = update.Reader(update.PROGRESS).read() if code == 5 else None
+        stale = now is not None and now.code is not None
+        if now is not None and not stale and now.job == "point":  # to nie jest aktualizacja, wiec jej nie udawaj
+            self.plan_error.setText(tr("Trwa tworzenie punktu powrotu. Spróbuj, gdy się skończy."))
+            self.sync_start()
+            return
         if code in (0, 5) and not stale:
             self.watch()
             return
@@ -264,12 +272,17 @@ class UpdateView(QWidget):
         side.addStretch(1)
         middle.addLayout(side, 1)
         layout.addLayout(middle)
+        self.saved = SavedBox(self.icons)  # punkt powrotu: osobny wynik, niezalezny od wyniku aktualizacji
+        layout.addWidget(self.saved)
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
         self.details.setMaximumBlockCount(5000)
         self.details.setAccessibleName(tr("Szczegóły"))
         self.details.hide()
         layout.addWidget(self.details, 1)
+        self.mascot = MascotView(self.icons, RESULT_MIN, RESULT_MAX)
+        self.mascot.hide()
+        layout.addWidget(self.mascot, 1)
         layout.addStretch(0)
         row = QHBoxLayout()
         self.details_button = QPushButton(tr("Pokaż szczegóły"))
@@ -287,10 +300,13 @@ class UpdateView(QWidget):
     def toggle_details(self, show: bool | None = None) -> None:
         show = self.details.isHidden() if not isinstance(show, bool) or self.sender() is self.details_button else show
         self.details.setVisible(show)
+        self.mascot.setVisible(self.finished_work and not show)
         self.details_button.setText(tr("Ukryj szczegóły") if show else tr("Pokaż szczegóły"))
 
     def watch(self) -> None:
         """Pokazuje trwajaca aktualizacje, takze rozpoczeta przed otwarciem okna."""
+        self.finished_work = False
+        self.saved.show_saved(None)
         self.reader = update.Reader(update.PROGRESS)
         self.shown_lines = 0
         self.quiet_since = time.monotonic()
@@ -335,6 +351,8 @@ class UpdateView(QWidget):
             text = update.describe(name)
             if number < current and name not in state.seen:
                 mark, text = "–", tr("{}: pominięto", text)  # ptaszek tylko przy tym, co sie odbylo
+            if name == "snapshot" and state.point is not None and (point := restore.saved(state)) and point.level == checks.OK:
+                text = tr("{}: zapisano {}", text, point.name)
             self.steps[name].setText(f"{mark}  {text}")
         if state.code is not None:
             self.show_result(state)
@@ -355,12 +373,28 @@ class UpdateView(QWidget):
             label.hide()
         self.reboot_button.setVisible(state.code == 0 and state.reboot)
         self.done_button.show()
+        self.finished_work = True
+        self.mascot.show_state({checks.OK: "health_ok", checks.ERROR: "health_error"}.get(level, "health_attention"))
+        self.saved.show_saved(restore.saved(state))
+        self.keep_list(state)
         if state.code != 0:
             self.toggle_details(True)
+        self.mascot.setVisible(self.details.isHidden())
         self.fresh = runtime_stamp() == self.stamp
         if not self.fresh:
             self.work_text.setText(text + "\n\n" + tr("Zaktualizowano też części tego programu, więc okno się teraz zamknie. Możesz je otworzyć ponownie."))
         self.finished.emit(self.fresh)
+
+    @staticmethod
+    def keep_list(progress: update.Progress) -> None:
+        """Lista migawek odczytana podczas aktualizacji trafia tez na ekran glowny, z prawdziwa data odczytu."""
+        try:
+            if progress.point is not None:
+                item = checks.snapshots_item(progress.point)
+                item.checked_at = progress.point_at
+                state.put(item)
+        except (OSError, KeyError, TypeError):
+            pass  # zostanie poprzedni odczyt
 
     def close_result(self) -> None:
         if self.fresh:

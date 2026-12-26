@@ -213,8 +213,13 @@ class Window(QMainWindow):
         self.show_items()
         # Okno moglo zostac zamkniete w trakcie aktualizacji: wroc do niej.
         if update_in_progress():
-            self.pages.setCurrentWidget(self.updater)
-            self.updater.watch()
+            if update.Reader(update.PROGRESS).read().job == "point":
+                self.restorer.open(simple.by_key(self.items).get("snapshots"))
+                self.pages.setCurrentWidget(self.restorer)
+                self.restorer.watch()
+            else:
+                self.pages.setCurrentWidget(self.updater)
+                self.updater.watch()
         else:
             QTimer.singleShot(0, self.refresh)
 
@@ -455,7 +460,7 @@ class Window(QMainWindow):
         self.show_items()
 
     def switch_language(self) -> None:
-        if self.busy or self.clearing or self.updater.working or self.restorer.process is not None or self.spacer.busy:
+        if self.busy or self.clearing or self.updater.working or self.restorer.busy or self.spacer.busy:
             self.status.setText(tr("Poczekaj na koniec sprawdzania."))
             return
         i18n.choose("pl" if i18n.language() == "en" else "en")
@@ -494,7 +499,7 @@ class Window(QMainWindow):
             tip = tr("Brak aktualnego odczytu. Naciśnij F5, aby sprawdzić ponownie.")
         elif not count:
             tip = tr("Nie ma statusów, które można bezpiecznie wyczyścić. Nic nie zmieniono.") if item.apps else tr("Żadna aplikacja nie ma zapisanego błędu.")
-        elif self.updater.working or self.restorer.process is not None or self.spacer.busy:
+        elif self.updater.working or self.restorer.busy or self.spacer.busy:
             tip = tr("Poczekaj, aż skończy się inna operacja.")
         text = tr("Wyczyść statusy ({})", count)
         return Action(text, text, not tip, icon="free_space", note=tr("Czyszczę statusy...") if self.clearing else self.cleared_note,
