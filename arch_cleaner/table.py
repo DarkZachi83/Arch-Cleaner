@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import html
+
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
-    QAbstractItemView, QHeaderView, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableWidget, QTableWidgetItem,
+    QAbstractItemView, QHeaderView, QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableWidget, QTableWidgetItem,
 )
 
 from .icons import IconManager
@@ -52,16 +54,19 @@ class CheckDelegate(QStyledItemDelegate):
         return model.setData(index, Qt.Unchecked if marked else Qt.Checked, Qt.CheckStateRole)
 
 
-class ChoiceTable(QTableWidget):
-    """Rekordy do wyboru. Zaznaczenie nalezy do nazwy rekordu, a nie do numeru wiersza."""
+def plain_tip(text: str) -> str:
+    """Podpowiedz zawsze jako zwykly tekst: opis pakietu nie moze niczego sformatowac."""
+    return "<span>" + html.escape(text).replace("\n", "<br>") + "</span>" if "<" in text else text
 
-    def __init__(self, icons: IconManager, headers: list[str], stretch: int, row: int = 30) -> None:
+
+class PlainTable(QTableWidget):
+    """Wspolny wyglad tabel: rowne wiersze, naglowek i zaznaczanie calego wiersza."""
+
+    def __init__(self, headers: list[str], row: int = 30) -> None:
         super().__init__(0, len(headers))
-        self.icons = icons
         self.setHorizontalHeaderLabels(headers)
         head = self.horizontalHeader()
         for column in range(len(headers)):
-            head.setSectionResizeMode(column, QHeaderView.Stretch if column == stretch else QHeaderView.ResizeToContents)
             self.horizontalHeaderItem(column).setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         head.setMinimumSectionSize(60)
         head.setHighlightSections(False)
@@ -74,6 +79,66 @@ class ChoiceTable(QTableWidget):
         self.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setSelectionMode(QAbstractItemView.SingleSelection)
+
+    def bold(self) -> QFont:
+        font = self.font()
+        font.setBold(True)
+        return font
+
+
+class InfoTable(PlainTable):
+    """Tylko do czytania i na cala wysokosc: przewija ja okno wokol. Gdy jest ciasno, skraca sie nazwa, a wersje zostaja cale."""
+
+    NAME_MIN = 120  # px; ponizej tabela przewija sie w poziomie
+
+    def __init__(self, headers: list[str], rows: list[list[str]]) -> None:
+        super().__init__(headers, 28)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setTextElideMode(Qt.ElideMiddle)  # pelna nazwa jest w podpowiedzi
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.horizontalHeader().setSectionResizeMode(QHeaderView.Fixed)
+        self.setRowCount(len(rows))
+        for y, texts in enumerate(rows):
+            for x, text in enumerate(texts):
+                cell = QTableWidgetItem(text)
+                cell.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                cell.setToolTip(plain_tip("  ".join(filter(None, texts))))
+                if x == 0:
+                    cell.setFont(self.bold())
+                self.setItem(y, x, cell)
+        head = self.horizontalHeader()
+        self.needed = [max(self.sizeHintForColumn(x), head.sectionSizeHint(x)) + 2 for x in range(len(headers))]
+
+    def sizeHint(self) -> QSize:  # noqa: N802 — nazwa z Qt
+        height = self.horizontalHeader().sizeHint().height() + self.rowCount() * self.verticalHeader().defaultSectionSize()
+        if sum(self.widths()) > self.viewport().width():
+            height += self.horizontalScrollBar().sizeHint().height()
+        return QSize(200, height + 2 * self.frameWidth())
+
+    minimumSizeHint = sizeHint
+
+    def widths(self) -> list[int]:
+        room = self.viewport().width() - sum(self.needed)
+        if room >= 0:
+            return [width + room // len(self.needed) for width in self.needed]
+        name = max(self.needed[0] + room, min(self.needed[0], self.NAME_MIN))
+        return [name, *self.needed[1:]]
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 — nazwa z Qt
+        super().resizeEvent(event)
+        for x, width in enumerate(self.widths()):
+            self.setColumnWidth(x, width)
+        self.updateGeometry()
+
+
+class ChoiceTable(PlainTable):
+    """Rekordy do wyboru. Zaznaczenie nalezy do nazwy rekordu, a nie do numeru wiersza."""
+
+    def __init__(self, icons: IconManager, headers: list[str], stretch: int, row: int = 30) -> None:
+        super().__init__(headers, row)
+        self.icons = icons
+        for column in range(len(headers)):
+            self.horizontalHeader().setSectionResizeMode(column, QHeaderView.Stretch if column == stretch else QHeaderView.ResizeToContents)
         self.setMinimumHeight(self.sizeHint().height())
         self.setItemDelegateForColumn(CHOICE, CheckDelegate(self))
 
@@ -90,7 +155,7 @@ class ChoiceTable(QTableWidget):
         cells = [QTableWidgetItem(text) for text in ("", *texts)]
         for column, cell in enumerate(cells):
             cell.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            cell.setToolTip(tip)
+            cell.setToolTip(plain_tip(tip))
             cell.setData(ID, name)
             self.setItem(row, column, cell)
         cells[CHOICE].setData(Qt.AccessibleTextRole, spoken)
@@ -98,11 +163,6 @@ class ChoiceTable(QTableWidget):
             cells[CHOICE].setFlags(cells[CHOICE].flags() | Qt.ItemIsUserCheckable)
             cells[CHOICE].setCheckState(Qt.Checked if marked else Qt.Unchecked)
         return cells
-
-    def bold(self) -> QFont:
-        font = self.font()
-        font.setBold(True)
-        return font
 
     def marked(self) -> set[str]:
         cells = [self.item(row, CHOICE) for row in range(self.rowCount())]

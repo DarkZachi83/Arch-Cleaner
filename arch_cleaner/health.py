@@ -1,4 +1,4 @@
-"""Lista kategorii i szczegoly: "Zdrowie komputera" i "Zwolnij miejsce" (PySide6). Tylko pokazuje wyniki, niczego nie sprawdza."""
+"""Lista kategorii i szczegoly: "Zdrowie komputera", "Zwolnij miejsce" i "Aktualizacje" (PySide6). Tylko pokazuje wyniki, niczego nie sprawdza."""
 
 from __future__ import annotations
 
@@ -12,9 +12,10 @@ from PySide6.QtWidgets import (
     QStyledItemDelegate, QStyleOptionViewItem, QTextBrowser, QVBoxLayout, QWidget,
 )
 
-from . import checks, simple
+from . import checks, simple, versions
 from .i18n import tr
 from .icons import IconManager, IconView
+from .table import InfoTable
 from .theme import tint
 from .usage import DiskList
 
@@ -110,13 +111,56 @@ class DiskArea(QScrollArea):
         return QSize(200, self.disks.sizeHint().height())
 
 
+class BlockArea(QScrollArea):
+    """Teksty i tabele jedno pod drugim: tyle miejsca, ile trzeba; gdy brakuje, przewija calosc."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFrameShape(QFrame.NoFrame)
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+
+    def show_blocks(self, blocks: list[versions.Block]) -> None:
+        body = QWidget()
+        column = QVBoxLayout(body)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(8)
+        for block in blocks:
+            if isinstance(block, str):
+                column.addWidget(CategoryView.label(block))
+                continue
+            if block.title:
+                column.addWidget(CategoryView.label(block.title, bold=True))
+            table = InfoTable(block.headers, block.rows)
+            table.setAccessibleName(block.title or block.headers[0])
+            column.addWidget(table)
+        column.addStretch(1)
+        self.setWidget(body)  # poprzednia zawartosc usuwa Qt
+        self.updateGeometry()
+
+    def sizeHint(self) -> QSize:  # noqa: N802 — nazwa z Qt
+        body = self.widget()
+        if body is None:
+            return QSize(200, 0)
+        width, layout = self.viewport().width(), body.layout()
+        return QSize(200, layout.heightForWidth(width) if layout.hasHeightForWidth() else layout.sizeHint().height())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 — nazwa z Qt
+        return QSize(80, min(self.sizeHint().height(), 80))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 — nazwa z Qt
+        super().resizeEvent(event)
+        self.updateGeometry()  # zawijanie tekstu zmienia potrzebna wysokosc
+
+
 class CategoryView(QWidget):
     back = Signal()
 
     def __init__(self, icons: IconManager, name: str, state: Callable[[checks.Item], simple.HealthState] = simple.health_state,
-                 icon: Callable[[str], str] = simple.health_icon, bars: bool = False) -> None:
+                 icon: Callable[[str], str] = simple.health_icon, bars: bool = False, tables: bool = False) -> None:
         super().__init__()
-        self.icons, self.state_of, self.icon_of, self.bars = icons, state, icon, bars
+        self.icons, self.state_of, self.icon_of, self.bars, self.tables = icons, state, icon, bars, tables
         self.items: list[checks.Item] = []
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 16)
@@ -165,6 +209,8 @@ class CategoryView(QWidget):
         column.addWidget(self.intro)
         self.disks = DiskArea()
         column.addWidget(self.disks)
+        self.blocks = BlockArea()
+        column.addWidget(self.blocks)
         self.view = ResultText()
         self.view.setAccessibleName(tr("Szczegóły"))
         column.addWidget(self.view)
@@ -182,10 +228,11 @@ class CategoryView(QWidget):
         layout.addWidget(split, 1)
 
     @staticmethod
-    def label(bold: bool = False, scale: float = 1.0) -> QLabel:
+    def label(text: str = "", bold: bool = False, scale: float = 1.0) -> QLabel:
         """Zwykly tekst, nie HTML: komunikaty programow nie moga niczego sformatowac. Da sie go skopiowac."""
         label = QLabel()
         label.setTextFormat(Qt.PlainText)
+        label.setText(text)
         label.setWordWrap(True)
         label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         font = label.font()
@@ -222,7 +269,7 @@ class CategoryView(QWidget):
         if not 0 <= row < len(self.items):
             for part in (self.name, self.summary, self.state, self.view):
                 part.clear()
-            for part in (self.intro, self.disks, self.checked):
+            for part in (self.intro, self.disks, self.blocks, self.checked):
                 part.hide()
             self.mascot.show_state("")
             return
@@ -230,21 +277,29 @@ class CategoryView(QWidget):
         state = self.state_of(item)
         self.icon.set_icon(self.icons.icon(self.icon_of(item.key)))
         self.name.setText(item.title)
-        self.summary.setText(item.summary)
+        self.summary.setText(versions.summary(item) if self.tables else item.summary)
         self.state_icon.set_icon(self.icons.icon(state.icon))
         self.state.setText(state.label)
-        tint(self.state, item.level)
+        tint(self.state, state.tone or item.level)
         when = time.strftime("%d.%m.%Y %H:%M", time.localtime(item.checked_at))
         disks, details = simple.disk_usage(item) if self.bars and item.key == "disk" else ([], item.details)
         explained = simple.explain(item.key)
         self.intro.setText(explained)
-        self.intro.setVisible(bool(disks))
+        blocks = versions.blocks(item) if self.tables else []
+        if any(isinstance(b, versions.Table) for b in blocks):
+            details = []
+            self.blocks.show_blocks(blocks)
+        else:
+            blocks = []
+        spread = bool(disks or blocks) or self.tables and not details  # bez ramki z tekstem
+        self.blocks.setVisible(bool(blocks))
+        self.intro.setVisible(spread)
         self.disks.setVisible(bool(disks))
         self.disks.disks.show_disks(disks)
         self.disks.updateGeometry()
         checked = tr("Sprawdzono: {}", when)
         self.checked.setText(checked)
-        self.checked.setVisible(bool(disks))
-        self.view.setPlainText("\n".join(details) if disks else "\n\n".join(filter(None, [explained, "\n".join(details), checked])))
-        self.view.setVisible(bool(details) or not disks)
+        self.checked.setVisible(spread)
+        self.view.setPlainText("\n".join(details) if spread else "\n\n".join(filter(None, [explained, "\n".join(details), checked])))
+        self.view.setVisible(bool(details) or not spread)
         self.mascot.show_state(state.mascot)

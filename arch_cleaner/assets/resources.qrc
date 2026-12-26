@@ -63,6 +63,9 @@
     <file>icons/40/state_unknown.png</file>
     <file>icons/40/state_restart.png</file>
     <file>icons/40/state_info.png</file>
+    <file>icons/40/updates_aur.png</file>
+    <file>icons/40/updates_flatpak.png</file>
+    <file>icons/40/updates_last.png</file>
     <file>icons/40/snapshot_protected.png</file>
     <file>icons/40/snapshot_recent.png</file>
     <file>icons/40/snapshot_old.png</file>
@@ -88,6 +91,9 @@
     <file>icons/48/state_unknown.png</file>
     <file>icons/48/state_restart.png</file>
     <file>icons/48/state_info.png</file>
+    <file>icons/48/updates_aur.png</file>
+    <file>icons/48/updates_flatpak.png</file>
+    <file>icons/48/updates_last.png</file>
     <file>icons/48/snapshot_protected.png</file>
     <file>icons/48/snapshot_recent.png</file>
     <file>icons/48/snapshot_old.png</file>
@@ -113,6 +119,9 @@
     <file>icons/64/state_unknown.png</file>
     <file>icons/64/state_restart.png</file>
     <file>icons/64/state_info.png</file>
+    <file>icons/64/updates_aur.png</file>
+    <file>icons/64/updates_flatpak.png</file>
+    <file>icons/64/updates_last.png</file>
     <file>icons/64/snapshot_protected.png</file>
     <file>icons/64/snapshot_recent.png</file>
     <file>icons/64/snapshot_old.png</file>
@@ -138,6 +147,9 @@
     <file>icons/96/state_unknown.png</file>
     <file>icons/96/state_restart.png</file>
     <file>icons/96/state_info.png</file>
+    <file>icons/96/updates_aur.png</file>
+    <file>icons/96/updates_flatpak.png</file>
+    <file>icons/96/updates_last.png</file>
     <file>icons/96/theme_light.png</file>
     <file>icons/96/theme_dark.png</file>
     <file>icons/96/clean_orphans.png</file>
@@ -160,6 +172,9 @@
     <file>icons/128/state_unknown.png</file>
     <file>icons/128/state_restart.png</file>
     <file>icons/128/state_info.png</file>
+    <file>icons/128/updates_aur.png</file>
+    <file>icons/128/updates_flatpak.png</file>
+    <file>icons/128/updates_last.png</file>
     <file>icons/128/clean_orphans.png</file>
     <file>icons/128/clean_cache.png</file>
     <file>icons/128/clean_foreign.png</file>
@@ -195,5 +210,7 @@
     <file>mascot/clean_work.png</file>
     <file>mascot/clean_rest.png</file>
     <file>mascot/root_guardian.png</file>
+    <file>mascot/updates_ready.png</file>
+    <file>mascot/updates_waiting.png</file>
   </qresource>
 </RCC>

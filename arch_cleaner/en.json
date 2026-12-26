@@ -517,6 +517,19 @@
   "Stan punktu powrotu": "State of the restore point",
   "Wymagane uwierzytelnienie": "Authentication required",
   "Punkt powrotu to zapisany stan systemu sprzed aktualizacji.": "A restore point is the saved state of the system from before an update.",
-  "Pozwala cofnąć zmiany, gdy coś pójdzie źle.": "It lets you undo the changes if something goes wrong."
+  "Pozwala cofnąć zmiany, gdy coś pójdzie źle.": "It lets you undo the changes if something goes wrong.",
+  "Gotowe: {}  •  Odroczone: {}": "Ready: {}  •  Held back: {}",
+  "Aplikacja": "Application",
+  "Odroczone aktualizacje ({})": "Held back updates ({})",
+  "Dostępne aktualizacje ({})": "Available updates ({})",
+  "Obecna": "Current",
+  "Nowa": "New",
+  "Wiek wersji": "Version age",
+  "Obecna wersja": "Current version",
+  "Nowa wersja": "New version",
+  "Dostępne aktualizacje": "Updates available",
+  "Pilna aktualizacja": "Urgent update",
+  "Oczekują zgodnie z regułą": "Waiting according to your rule",
+  "Wszystko aktualne": "Everything up to date"
  }
 }

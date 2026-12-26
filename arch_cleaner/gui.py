@@ -248,7 +248,8 @@ class Window(QMainWindow):
         self.build_details()
         self.health = CategoryView(self.icons, tr("Zdrowie komputera"))
         self.space_details = CategoryView(self.icons, tr("Zwolnij miejsce"), simple.space_state, simple.space_icon, bars=True)
-        for view in (self.health, self.space_details):
+        self.updates_details = CategoryView(self.icons, tr("Aktualizacje"), simple.updates_state, simple.updates_icon, tables=True)
+        for view in (self.health, self.space_details, self.updates_details):
             view.back.connect(lambda: self.pages.setCurrentWidget(self.home))
             self.pages.addWidget(view)
         self.updater = UpdateView(self.icons)
@@ -340,7 +341,7 @@ class Window(QMainWindow):
             self.rows.addWidget(row)
         if self.pages.currentWidget() is self.details:
             self.fill_list()
-        elif self.pages.currentWidget() in (self.health, self.space_details):
+        elif self.pages.currentWidget() in (self.health, self.space_details, self.updates_details):
             self.pages.currentWidget().fill(self.shown())
 
     def use_items(self, items: list[checks.Item]) -> None:
@@ -365,7 +366,7 @@ class Window(QMainWindow):
 
     def open_details(self, keys: tuple[str, ...] | None, title: str) -> None:
         self.keys = keys
-        for view, group in ((self.health, simple.HEALTH), (self.space_details, simple.SPACE)):
+        for view, group in ((self.health, simple.HEALTH), (self.space_details, simple.SPACE), (self.updates_details, simple.UPDATES)):
             if keys and set(keys) <= set(group):
                 view.open(self.shown(), title)
                 self.pages.setCurrentWidget(view)

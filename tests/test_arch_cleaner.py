@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from arch_cleaner import checks, config, i18n, prefs, restore, simple, space, state, update  # noqa: E402
+from arch_cleaner import checks, config, i18n, prefs, restore, simple, space, state, update, versions  # noqa: E402
 from arch_cleaner.checks import ERROR, INFO, OK, UNKNOWN, WARN, Item  # noqa: E402
 
 i18n.use("pl")  # testy sprawdzaja polskie teksty, takze na angielskim systemie
@@ -617,7 +617,7 @@ class LanguageTest(Temp):
     FILES = [Path(__file__).resolve().parent.parent / p for p in (
         "arch_cleaner/checks.py", "arch_cleaner/state.py", "arch_cleaner/app.py", "arch_cleaner/__main__.py",
         "arch_cleaner/simple.py", "arch_cleaner/gui.py", "arch_cleaner/update.py", "arch_cleaner/updater.py",
-        "arch_cleaner/restore.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/usage.py", "arch_cleaner/switch.py", "arch_cleaner/table.py", "arch_cleaner/theme.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
+        "arch_cleaner/restore.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/usage.py", "arch_cleaner/switch.py", "arch_cleaner/table.py", "arch_cleaner/versions.py", "arch_cleaner/theme.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
 
     def setUp(self):
         super().setUp()
@@ -787,7 +787,7 @@ class AppTest(unittest.IsolatedAsyncioTestCase, Temp):
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
-    from arch_cleaner import gui, icons, spacer, switch, theme
+    from arch_cleaner import gui, health, icons, spacer, switch, theme
     from PySide6.QtCore import QPoint, QRect, QSize  # noqa
     from PySide6.QtGui import QColor, QImage, QPalette
     from PySide6.QtTest import QTest
@@ -846,6 +846,68 @@ Name            : mesa\nDescription     : Grafika\nInstalled Size  : 90.00 MiB\n
         with mock.patch.object(checks, "mounted", lambda root: [("/dev/a", "/")]):  # prawdziwy format kontroli
             real, other = simple.disk_usage(checks.disk(Path("/")))
         self.assertEqual(([u.mount for u in real], other), (["/"], []))
+
+    AUR = ["xone-dkms 0.5.8-2 -> 0.6.1-1 [16h52m]", "xpadneo-dkms 0.10.5-1 -> 0.10.6-1 [5h14m]", "neo-matrix 0.6.1-3 -> 0.6.1-4 [21h2m]"]
+
+    def tables(self, item):
+        return [(t.title, t.headers, t.rows) for t in versions.blocks(item) if isinstance(t, versions.Table)]
+
+    def test_versions_official(self):
+        item = Item("updates", "", WARN, "", ["Ważne (zaplanuj restart): linux", "", "dkms 3.5.1-1 -> 3.5.2-1", "mesa 1:26.3.1-1 -> 1:26.3.2.r5.gab-c-1",
+                                             "dziwny wiersz", "vim 1 -> 2 [ignored]"], 2)
+        self.assertEqual(self.tables(item), [("", ["Pakiet", "Obecna wersja", "Nowa wersja"],
+                                              [["dkms", "3.5.1-1", "3.5.2-1"], ["mesa", "1:26.3.1-1", "1:26.3.2.r5.gab-c-1"]])])
+        blocks = versions.blocks(item)
+        self.assertEqual((blocks[0], blocks[2]), ("Ważne (zaplanuj restart): linux", "dziwny wiersz\nvim 1 -> 2 [ignored]"))  # nic nie ginie
+        self.assertEqual(versions.blocks(Item("updates", "", OK, "")), [])
+
+    def test_versions_aur_groups(self):
+        """Prawdziwy wynik kontroli, z regula uzytkownika inna niz 3 dni."""
+        out = "\n".join(["gotowy 1-1 -> 2-1 [9d]", *self.AUR, "bez-wieku 1-1 -> 2-1"]) + "\n"
+        with mock.patch.object(checks, "aur_helper", lambda: "yay"), mock.patch.object(checks, "aur_delay_days", lambda: 5):
+            for text, ready, held in ((out, ["gotowy", "bez-wieku"], 3), ("\n".join(self.AUR), [], 3), ("gotowy 1-1 -> 2-1 [9d]\n", ["gotowy"], 0), ("", [], 0)):
+                with fake(yay=(0, text, "")):
+                    item = checks.aur(self.root)
+                tables = self.tables(item)
+                self.assertEqual((versions.waiting(item), item.count), (held, len(ready)))
+                self.assertEqual([row[0] for t in tables if t[0].startswith("Dostępne") for row in t[2]], ready)
+                self.assertEqual([t[0] for t in tables if t[0].startswith("Odroczone")], ["Odroczone aktualizacje (3)"] if held else [])
+                state = simple.updates_state(item)
+                self.assertEqual((state.icon, state.mascot), ("state_updates", "updates_ready") if ready else
+                                 ("state_info", "updates_waiting") if held else ("state_ok", "health_ok"))
+                if held:
+                    self.assertEqual(versions.summary(item), f"Gotowe: {len(ready)}  •  Odroczone: 3")
+                    self.assertEqual(tables[-1][1:], (["Pakiet", "Obecna", "Nowa", "Wiek wersji"], [
+                        ["xone-dkms", "0.5.8-2", "0.6.1-1", "16h52m"], ["xpadneo-dkms", "0.10.5-1", "0.10.6-1", "5h14m"], ["neo-matrix", "0.6.1-3", "0.6.1-4", "21h2m"]]))
+                    self.assertTrue(any("5 dni" in b for b in versions.blocks(item) if isinstance(b, str)))  # regula z ustawien
+                else:
+                    self.assertEqual(versions.summary(item), item.summary)
+            with fake(yay=(1, "", "error: timeout")):
+                item = checks.aur(self.root)
+            self.assertEqual((simple.updates_state(item).icon, versions.waiting(item)), ("state_unknown", 0))
+
+    def test_versions_flatpak(self):
+        plain = Item("flatpak", "", INFO, "", ["org.a.Jeden", "org.b.Dwa"], 2)
+        self.assertEqual(self.tables(plain), [("", ["Aplikacja"], [["org.a.Jeden"], ["org.b.Dwa"]])])
+        retired = Item("flatpak", "", WARN, "", ["Wycofane:", "", "org.a.Stara", "  powod", "", "Aktualizacje:", "org.b.Dwa"], 1)
+        self.assertEqual((versions.blocks(retired)[0], self.tables(retired)[0][2]), ("Wycofane:\n\norg.a.Stara\n  powod\n\nAktualizacje:", [["org.b.Dwa"]]))
+        self.assertEqual(self.tables(Item("flatpak", "", WARN, "", ["Wycofane:", "", "org.a.Stara"], 0)), [])
+
+    def test_updates_state(self):
+        def state(key, level, count=0):
+            found = simple.updates_state(Item(key, "", level, "", [], count))
+            return found.icon, found.label, found.mascot
+        self.assertEqual(state("updates", WARN, 1), ("state_updates", "Dostępne aktualizacje", "updates_ready"))
+        self.assertEqual(state("aur", WARN, 1), ("state_attention", "Pilna aktualizacja", "health_attention"))
+        self.assertEqual(state("flatpak", INFO, 2), ("state_updates", "Dostępne aktualizacje", "updates_ready"))
+        self.assertEqual(state("flatpak", WARN), ("state_attention", "Wymaga uwagi", "health_attention"))
+        self.assertEqual(state("flatpak", OK), ("state_ok", "Wszystko aktualne", "health_ok"))
+        self.assertEqual(state("last_upgrade", OK), ("state_ok", "Stan prawidłowy", "health_ok"))
+        self.assertEqual(state("last_upgrade", WARN), ("state_attention", "Wymaga uwagi", "health_attention"))
+        self.assertEqual(state("last_upgrade", INFO), ("state_info", "Informacja", ""))
+        for key in simple.UPDATES:
+            for strange in (UNKNOWN, "", "nowy"):
+                self.assertEqual(state(key, strange, 3)[::2], ("state_unknown", "health_unknown"))
 
     def test_space_state(self):
         def state(key, level, *names):
@@ -929,9 +991,11 @@ class GuiTest(Temp):
         w = self.window
         self.assertEqual(w.big_title.text(), "Są aktualizacje: 2")
         w.main_button.click()
-        self.assertIs(w.pages.currentWidget(), w.details)
-        self.assertIn("<b>linux</b>", w.view.toPlainText())  # tekst, nie HTML
+        self.assertIs(w.pages.currentWidget(), w.updates_details)
         w.open_details(None, "x")
+        self.assertIs(w.pages.currentWidget(), w.details)
+        w.list.setCurrentRow(0)
+        self.assertIn("<b>linux</b>", w.view.toPlainText())  # tekst, nie HTML
         self.assertEqual(w.list.count(), 3)
         w.list.setCurrentRow(1)
         self.assertNotIn("naciśnij", w.view.toPlainText())
@@ -1004,19 +1068,17 @@ class GuiTest(Temp):
 
     def test_other_cards_keep_their_screen(self):
         self.window.use_items(self.HEALTH + [Item("cache", "Cache", INFO, "1 GiB, 2")])
-        self.window.open_details(("updates", "aur"), "x")
-        self.assertIs(self.window.pages.currentWidget(), self.window.details)
         self.window.open_details(None, "x")
         self.assertIs(self.window.pages.currentWidget(), self.window.details)
 
     def test_health_pictures_are_complete(self):
-        for name in {simple.health_icon(k) for k in simple.HEALTH} | {simple.space_icon(k) for k in simple.SPACE} | {"state_info"}:
+        for name in {simple.health_icon(k) for k in simple.HEALTH} | {simple.space_icon(k) for k in simple.SPACE} | {simple.updates_icon(k) for k in simple.UPDATES} | {"state_info"}:
             for size in (40, 48, 64, 96, 128):
                 image = QImage(str(icons.ASSETS / f"icons/{size}/{name}.png"))
                 self.assertEqual((image.width(), image.height(), image.hasAlphaChannel()), (size, size, True), (name, size))
         for level in (OK, INFO, WARN, ERROR, UNKNOWN):
             self.assertFalse(self.window.icons.mascot(200, 1.0, simple.health_state(Item("dkms", "", level, "")).mascot).isNull())
-        for name in ("clean_work", "clean_rest", "root_guardian"):
+        for name in ("clean_work", "clean_rest", "root_guardian", "updates_ready", "updates_waiting"):
             self.assertFalse(self.window.icons.mascot(200, 1.0, name).isNull())
 
     def open_space(self, found=None):
@@ -1464,6 +1526,66 @@ class GuiTest(Temp):
         view.sync()
         self.assertEqual(len(view.chosen()), 2)
         self.assertFalse(self.window.grab().isNull())
+
+    def open_updates(self, many=0):
+        aur = ["Czekają, bo Twoja reguła yay odkłada wersje młodsze niż 3 dni:", *SpaceTest.AUR]
+        items = [Item("updates", "Aktualizacje", WARN, "1 aktualizacja", ["dkms 3.5.1-1 -> 3.5.2-1", *(f"pakiet-{n} 1-1 -> 2-1" for n in range(many))], 1 + many),
+                 Item("aur", "Aktualizacje AUR", OK, "aktualne", aur), Item("flatpak", "Flatpak", OK, "wszystko aktualne"),
+                 Item("last_upgrade", "Ostatnia aktualizacja", OK, "2026-12-26 10:55 (dzisiaj)", checked_at=1000.0)]
+        self.window.show()
+        self.window.resize(720, 570)
+        self.window.use_items(items)
+        self.window.open_card(next(c for c in simple.cards(self.window.items) if c.icon == "updates"))
+        self.app.processEvents()
+        return self.window.updates_details
+
+    def test_updates_details(self):
+        view = self.open_updates()
+        self.assertIs(self.window.pages.currentWidget(), view)
+        seen = []
+        with mock.patch.object(checks, "run") as run, mock.patch.object(self.window, "refresh") as refresh:
+            for row in range(4):
+                view.list.setCurrentRow(row)
+                self.app.processEvents()
+                tables = view.blocks.findChildren(health.InfoTable) if view.blocks.isVisible() else []
+                seen.append((view.state.text(), view.mascot.name, [t.rowCount() for t in tables]))
+                self.assertTrue(view.intro.isVisible() and "Sprawdzono" in view.checked.text())
+                self.assertGreater(view.mascot.side(), 0)
+                for table in tables:
+                    self.assertFalse(any(table.item(y, x).flags() & gui.Qt.ItemIsUserCheckable for y in range(table.rowCount()) for x in range(table.columnCount())))
+                    self.assertEqual((table.verticalScrollBar().maximum(), table.horizontalScrollBar().maximum()), (0, 0))
+            run.assert_not_called()
+            refresh.assert_not_called()
+        self.assertEqual(seen, [("Dostępne aktualizacje", "updates_ready", [1]), ("Oczekują zgodnie z regułą", "updates_waiting", [3]),
+                                ("Wszystko aktualne", "health_ok", []), ("Stan prawidłowy", "health_ok", [])])
+        self.assertIn("1970", view.checked.text())  # data kontroli, a nie data aktualizacji
+
+    def test_updates_long_list_scrolls(self):
+        view = self.open_updates(many=60)
+        self.assertEqual(view.mascot.side(), 0)
+        self.assertGreater(view.blocks.verticalScrollBar().maximum(), 0)
+        view.blocks.verticalScrollBar().setValue(300)
+        self.with_theme()
+        for mode in (theme.DARK, theme.LIGHT):
+            self.window.switch.buttons[mode].click()
+            self.app.processEvents()
+        self.assertEqual((view.blocks.verticalScrollBar().value(), view.list.currentRow()), (300, 0))
+
+    def test_info_table_keeps_versions_whole(self):
+        name = "bardzo-dluga-nazwa-" * 3
+        for width, old, scrolls in ((900, "1.0-1", False), (330, "1.0-1", False), (330, "1:2.3.4.r5.gabcdef-1" * 2, True)):
+            table = health.InfoTable(["Pakiet", "Obecna", "Nowa"], [[name, old, "<b>x</b>"], ["krotka", old, "2-1"]])
+            table.resize(width, table.sizeHint().height())
+            table.show()
+            self.app.processEvents()
+            for x in (1, 2):
+                self.assertGreaterEqual(table.columnWidth(x), table.sizeHintForColumn(x))
+            self.assertEqual(table.columnWidth(0) >= table.sizeHintForColumn(0), width == 900)
+            self.assertGreaterEqual(table.columnWidth(0), table.NAME_MIN)
+            self.assertEqual(table.horizontalScrollBar().maximum() > 0, scrolls)
+            self.assertIn(name, table.item(0, 0).toolTip())
+            self.assertIn("&lt;b&gt;", table.item(0, 2).toolTip())
+            table.close()
 
     def test_restore_needs_agreement(self):
         view, _ = self.open_restore()

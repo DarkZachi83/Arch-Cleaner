@@ -5,10 +5,12 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from . import versions
 from .checks import CRITICAL, ERROR, INFO, OK, UNKNOWN, WARN, Item
 from .i18n import plural, tr
 
 RANK = {OK: 0, INFO: 1, UNKNOWN: 2, WARN: 3, ERROR: 4}
+UPDATES = ("updates", "aur", "flatpak", "last_upgrade")
 SPACE = ("disk", "orphans", "cache", "foreign")
 HEALTH = ("kernel", "dkms", "services", "network", "pacnew", "disk")
 
@@ -68,7 +70,7 @@ def _programs(it: dict[str, Item]) -> Card:
     elif it.get("flatpak") and it["flatpak"].level == WARN:
         text = tr("Jedna z aplikacji nie dostaje już poprawek")
     level = max((it[k].level for k in ("updates", "aur", "flatpak") if k in it), key=RANK.get, default=UNKNOWN)
-    return Card("updates", tr("Aktualizacje"), text, level, ("updates", "aur", "flatpak", "last_upgrade"))
+    return Card("updates", tr("Aktualizacje"), text, level, UPDATES)
 
 
 def _space(it: dict[str, Item]) -> Card:
@@ -108,6 +110,7 @@ class HealthState:
     icon: str    # nazwa dla IconManager
     label: str
     mascot: str  # wariant Archibalda
+    tone: str = ""  # poziom koloru napisu, gdy inny niz poziom wyniku
 
 
 def health_state(item: Item) -> HealthState:
@@ -126,6 +129,26 @@ def health_icon(key: str) -> str:
     """Ikona kategorii; dyski sieciowe nie maja wlasnej."""
     return {"kernel": "health_kernel", "dkms": "health_dkms", "services": "health_services",
             "pacnew": "health_pacnew", "disk": "health_disks"}.get(key, "system_health")
+
+
+def updates_state(item: Item) -> HealthState:
+    """Wynik kontroli w szczegolach "Aktualizacje". Dostepna nowa wersja to nie awaria, a odroczona to nie zaleglosc."""
+    found = health_state(item)
+    if item.level == INFO and not item.count:
+        return HealthState("state_info", tr("Informacja"), "")
+    if item.count and (item.level == INFO or item.key == "updates" and item.level == WARN):
+        return HealthState("state_updates", tr("Dostępne aktualizacje"), "updates_ready", WARN)
+    if item.key == "aur" and item.level == WARN:  # model ostrzega tylko o programach majacych kontakt z internetem
+        return HealthState(found.icon, tr("Pilna aktualizacja"), found.mascot)
+    if item.level == OK and versions.waiting(item):
+        return HealthState("state_info", tr("Oczekują zgodnie z regułą"), "updates_waiting", INFO)
+    if item.level == OK and item.key != "last_upgrade":
+        return HealthState(found.icon, tr("Wszystko aktualne"), found.mascot)
+    return found
+
+
+def updates_icon(key: str) -> str:
+    return {"aur": "updates_aur", "flatpak": "updates_flatpak", "last_upgrade": "updates_last"}.get(key, "updates")
 
 
 def space_state(item: Item) -> HealthState:
