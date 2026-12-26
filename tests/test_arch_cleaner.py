@@ -787,7 +787,7 @@ class AppTest(unittest.IsolatedAsyncioTestCase, Temp):
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
-    from arch_cleaner import gui, health, icons, spacer, switch, theme
+    from arch_cleaner import gui, health, icons, spacer, switch, theme, usage
     from PySide6.QtCore import QPoint, QRect, QSize  # noqa
     from PySide6.QtGui import QColor, QImage, QPalette
     from PySide6.QtTest import QTest
@@ -1243,13 +1243,59 @@ class GuiTest(Temp):
                 for label in (view.name, view.summary, view.state, view.intro, view.checked):
                     self.assertTrue(label.isHidden() or label.height() >= label.heightForWidth(label.width()), (item.key, label.text()))
 
+    def test_disks_look_the_same_everywhere(self):
+        """Zdrowie komputera, Zwolnij miejsce i tryb zaawansowany: te same liczby i paski z jednego komponentu."""
+        good = ["/            298.0 GiB wolne z 475.9 GiB", "/boot          771 MiB wolne z 1022 MiB", "/mnt/dysk sieciowy 1  610.0 GiB wolne z 915.8 GiB"]
+        cases = (  # (poziom, szczegoly, liczba paskow, tekst zamiast paska)
+            (OK, good, 3, ""), (ERROR, good, 3, ""),
+            (OK, [good[0], "/x  0 MiB wolne z 0 MiB"], 1, "Brak danych"),     # zerowa pojemnosc
+            (OK, [good[0], "/y  9.0 GiB wolne z 1.0 GiB"], 1, "Brak danych"),  # wolne wieksze od calosci
+            (OK, [good[0], "wiersz bez liczb"], 1, "wiersz bez liczb"),
+            (UNKNOWN, ["Permission denied"], 0, "Permission denied"), (OK, [], 0, ""))
+        self.window.show()
+        self.window.resize(720, 540)
+        for level, lines, bars, text in cases:
+            item = Item("disk", "Miejsce na dyskach", level, "podsumowanie", lines, checked_at=1000.0)
+            self.window.use_items([*self.ALL[:12], item, self.ALL[13]])
+            seen = []
+            for keys in (simple.HEALTH, simple.SPACE, None):
+                self.window.open_details(keys, "x")
+                view = self.window.pages.currentWidget()
+                self.pick(view, "disk")
+                self.app.processEvents()
+                shown = [] if view.disks.isHidden() else view.disks.disks.findChildren(usage.UsageBar)
+                labels = [] if view.disks.isHidden() else [label.text() for label in view.disks.disks.findChildren(gui.QLabel) if label.isVisibleTo(view)]
+                self.assertEqual(len([b for b in shown if b.isVisibleTo(view)]), bars, (keys, lines))
+                self.assertIn(text, "\n".join([*labels, view.view.toPlainText()]))
+                self.assertIn("1970", view.checked.text() + view.view.toPlainText())
+                self.assertEqual((view.state.text(), view.name.text(), view.summary.text()), (simple.health_state(item).label, item.title, "podsumowanie"))
+                if bars == 3:
+                    self.assertTrue(all(w in labels for w in ("/", "/boot", "/mnt/dysk sieciowy 1", "298.0 GiB wolne z 475.9 GiB  (62.6%)", "Zajęte", "Wolne")), labels)
+                seen.append(labels)
+            self.assertEqual(seen[0], seen[1])
+            self.assertEqual(seen[1], seen[2])
+
+    def settle_layout(self):
+        for _ in range(10):  # zawijanie tekstu uklada sie w kilku krokach
+            self.app.processEvents()
+
     def test_disk_bars_keep_their_height(self):
         """Paski dostawaly za malo miejsca po powrocie z innej kategorii."""
         view = self.open_advanced([*self.ALL[:-2], Item("disk", "Miejsce na dyskach", OK, "wystarczy", [f"/dysk{n}  2{n}.0 GiB wolne z 475.9 GiB" for n in range(3)])])
         for key in ("kernel", "disk", "kernel", "disk"):
             self.pick(view, key)
-        self.app.processEvents()
-        self.assertGreaterEqual(view.disks.height(), view.disks.disks.sizeHint().height())
+        self.settle_layout()
+        self.assertEqual(view.disks.verticalScrollBar().maximum(), 0)
+        self.window.open_details(simple.HEALTH, "x")
+        view = self.window.health
+        self.pick(view, "disk")
+        self.settle_layout()
+        self.assertEqual(view.disks.verticalScrollBar().maximum(), 0)
+        self.assertGreaterEqual(view.mascot.side(), health.MASCOT_SMALL)  # domyslne okno, trzy dyski: Archibald tez sie miesci
+        self.window.resize(520, 420)
+        self.settle_layout()
+        self.assertEqual(view.mascot.side(), 0)  # ciasno: miejsce dostaja dane
+        self.assertGreater(view.disks.verticalScrollBar().maximum(), 0)
 
     def test_more_menu(self):
         def texts():

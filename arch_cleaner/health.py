@@ -151,7 +151,12 @@ class DiskArea(QScrollArea):
         return super().eventFilter(watched, event)
 
     def sizeHint(self) -> QSize:  # noqa: N802 — nazwa z Qt
-        return QSize(200, self.disks.sizeHint().height())
+        width, layout = self.viewport().width(), self.disks.layout()  # dokladnie tyle, ile zajmuje tekst w tej szerokosci
+        return QSize(200, layout.heightForWidth(width) if layout.hasHeightForWidth() else layout.sizeHint().height())
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 — nazwa z Qt
+        super().resizeEvent(event)
+        self.updateGeometry()
 
 
 class BlockArea(QScrollArea):
@@ -295,7 +300,8 @@ class CategoryView(QWidget):
         column.addWidget(self.view)
         self.checked = self.label()  # data pod paskami dyskow
         column.addWidget(self.checked)
-        self.mascot = MascotView(icons, MASCOT_SMALL if tables or everything else MASCOT_MIN)
+        self.mascot_min = MASCOT_SMALL if tables or everything else MASCOT_MIN
+        self.mascot = MascotView(icons, self.mascot_min)
         column.addWidget(self.mascot, 1)
 
         self.split = split = QSplitter()
@@ -407,6 +413,7 @@ class CategoryView(QWidget):
         self.checked.setVisible(spread)
         self.view.setPlainText("\n".join(details) if spread else "\n\n".join(filter(None, [explained, "\n".join(details), checked])))
         self.view.setVisible(bool(details) or not spread)
+        self.mascot.smallest = MASCOT_SMALL if disks else self.mascot_min
         self.mascot.show_state(state.mascot)
 
     def show_action(self, action: Action | None) -> None:

@@ -251,7 +251,7 @@ class Window(QMainWindow):
         self.menu_button.setMenu(self.make_menu())
         bottom.addWidget(self.menu_button)
         layout.addLayout(bottom)
-        self.health = CategoryView(self.icons, tr("Zdrowie komputera"))
+        self.health = CategoryView(self.icons, tr("Zdrowie komputera"), bars=True)
         self.space_details = CategoryView(self.icons, tr("Zwolnij miejsce"), simple.space_state, simple.space_icon, bars=True)
         self.updates_details = CategoryView(self.icons, tr("Aktualizacje"), simple.updates_state, simple.updates_icon, tables=True,
                                             action=self.updates_action)
