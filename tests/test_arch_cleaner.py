@@ -2366,6 +2366,31 @@ class GuiTest(Temp):
         self.assertLessEqual(view.work_text.geometry().bottom(), view.back_button.y())
         view.creating = False
 
+    def test_update_confirms_point_before_packages(self):
+        """Potwierdzenie widac zaraz po zapisie, zanim ruszy instalacja; bez niego nie ma zielonego bloku."""
+        view = self.window.updater
+        self.window.show()
+        self.window.resize(720, 560)
+        self.window.pages.setCurrentWidget(view)
+        good, download = self.good_events(self.after())[1:6], {"event": "stage", "name": "download"}
+        cases = ((good[:1], None, "snapshot_saving"), (good[:3], None, "snapshot_saving"), (good, OK, ""), ([*good, download], OK, ""),
+                 ([*good[:4], download], UNKNOWN, ""), ([*good[:2], download], WARN, ""), ([{"event": "stage", "name": "prepare"}], None, ""))
+        with mock.patch.object(update, "running", lambda: True):
+            for events, level, picture in cases:
+                self.put("progress.jsonl", "\n".join(map(json.dumps, events)) + "\n")
+                view.watch()
+                self.settle_layout()
+                self.assertEqual((view.saved.isVisible(), view.picture, view.mascot.isVisible()), (level is not None, picture, bool(picture)), events[-1])
+                self.assertEqual(view.saved.level if level else None, level)
+                self.assertTrue(view.vial.isVisible() and view.steps["snapshot"].isVisible() and view.working)
+            self.put("progress.jsonl", json.dumps(good[0]) + "\n")
+            view.watch()
+            view.details_button.click()
+            self.assertTrue(view.details.isVisible() and not view.mascot.isVisible())
+            view.details_button.click()
+            self.assertTrue(view.mascot.isVisible())
+            view.timer.stop()
+
     def test_update_shows_point_separately(self):
         view = self.window.updater
         self.window.show()
@@ -2386,7 +2411,6 @@ class GuiTest(Temp):
             self.assertEqual(view.work_title.text(), title)
             self.assertEqual((view.saved.isVisible(), view.saved.level if level else ""), (level is not None, level or ""))
             self.assertEqual(view.mascot.isVisible(), view.details.isHidden())
-            self.assertIn("zapisano 2026-12-26_17-15-09" if level == OK else "", view.steps["snapshot"].text())
         self.assertIn("9 migawek", next(i for i in state.load() if i.key == "snapshots").summary)
 
     def test_restore_first_screen(self):

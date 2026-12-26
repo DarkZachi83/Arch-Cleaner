@@ -607,7 +607,6 @@
   "Tworzenie zakończyło się bez podania wyniku.": "Creating ended without giving a result.",
   "Nie wyłączaj komputera. Okno możesz zamknąć, zapis się nie przerwie.": "Do not turn the computer off. You can close the window, saving will go on.",
   "Trwa tworzenie punktu powrotu. Spróbuj, gdy się skończy.": "A restore point is being created. Try again when it is finished.",
-  "{}: zapisano {}": "{}: saved {}",
   "Migawka została zgłoszona jako gotowa, ale nie widać jej na odczytanej liście.": "The snapshot was reported as ready, but it is not on the list that was read.",
   "Migawka została zgłoszona jako gotowa, ale nie udało się odczytać listy. Odczytaj punkty powrotu jeszcze raz.": "The snapshot was reported as ready, but the list could not be read. Read the restore points again.",
   "Punkt powrotu znika razem ze swoją kopią plików startowych. Twój wybór został bez zmian.": "A restore point is deleted together with its boot files backup. Your selection has not changed.",

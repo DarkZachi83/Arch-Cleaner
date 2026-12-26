@@ -82,7 +82,7 @@ class UpdateView(QWidget):
         self.icons = icons
         self.reader: update.Reader | None = None
         self.shown_lines = 0
-        self.finished_work = False  # widac wynik, a nie postep
+        self.picture = ""  # maskotka, ktora jest teraz na ekranie pracy
         self.quiet_since = 0.0
         self.stamp = runtime_stamp()
         self.process: QProcess | None = None
@@ -300,12 +300,12 @@ class UpdateView(QWidget):
     def toggle_details(self, show: bool | None = None) -> None:
         show = self.details.isHidden() if not isinstance(show, bool) or self.sender() is self.details_button else show
         self.details.setVisible(show)
-        self.mascot.setVisible(self.finished_work and not show)
+        self.mascot.setVisible(bool(self.picture) and not show)
         self.details_button.setText(tr("Ukryj szczegóły") if show else tr("Pokaż szczegóły"))
 
     def watch(self) -> None:
         """Pokazuje trwajaca aktualizacje, takze rozpoczeta przed otwarciem okna."""
-        self.finished_work = False
+        self.show_picture("")
         self.saved.show_saved(None)
         self.reader = update.Reader(update.PROGRESS)
         self.shown_lines = 0
@@ -351,11 +351,21 @@ class UpdateView(QWidget):
             text = update.describe(name)
             if number < current and name not in state.seen:
                 mark, text = "–", tr("{}: pominięto", text)  # ptaszek tylko przy tym, co sie odbylo
-            if name == "snapshot" and state.point is not None and (point := restore.saved(state)) and point.level == checks.OK:
-                text = tr("{}: zapisano {}", text, point.name)
             self.steps[name].setText(f"{mark}  {text}")
         if state.code is not None:
             self.show_result(state)
+            return
+        # Tak samo jak w "Punktach powrotu": najpierw Archibald ze skrzynia, a zaraz po zapisie jego prawdziwy wynik.
+        saving = state.stage in ("backup", "snapshot") and state.point is None
+        self.saved.show_saved(restore.saved(state) if state.point is not None or current > update.STAGES.index("snapshot") else None)
+        self.show_picture("snapshot_saving" if saving else "")
+
+    def show_picture(self, name: str) -> None:
+        """Maskotka w wolnym miejscu; szczegoly maja przed nia pierwszenstwo."""
+        self.picture = name
+        if name:
+            self.mascot.show_state(name)
+        self.mascot.setVisible(bool(name) and self.details.isHidden())
 
     def show_result(self, state: update.Progress) -> None:
         self.timer.stop()
@@ -373,13 +383,11 @@ class UpdateView(QWidget):
             label.hide()
         self.reboot_button.setVisible(state.code == 0 and state.reboot)
         self.done_button.show()
-        self.finished_work = True
-        self.mascot.show_state({checks.OK: "health_ok", checks.ERROR: "health_error"}.get(level, "health_attention"))
         self.saved.show_saved(restore.saved(state))
         self.keep_list(state)
         if state.code != 0:
             self.toggle_details(True)
-        self.mascot.setVisible(self.details.isHidden())
+        self.show_picture({checks.OK: "health_ok", checks.ERROR: "health_error"}.get(level, "health_attention"))
         self.fresh = runtime_stamp() == self.stamp
         if not self.fresh:
             self.work_text.setText(text + "\n\n" + tr("Zaktualizowano też części tego programu, więc okno się teraz zamknie. Możesz je otworzyć ponownie."))
