@@ -617,7 +617,7 @@ class LanguageTest(Temp):
     FILES = [Path(__file__).resolve().parent.parent / p for p in (
         "arch_cleaner/checks.py", "arch_cleaner/state.py", "arch_cleaner/app.py", "arch_cleaner/__main__.py",
         "arch_cleaner/simple.py", "arch_cleaner/gui.py", "arch_cleaner/update.py", "arch_cleaner/updater.py",
-        "arch_cleaner/restore.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
+        "arch_cleaner/restore.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/usage.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
 
     def setUp(self):
         super().setUp()
@@ -789,7 +789,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from arch_cleaner import gui, icons, spacer, theme
     from PySide6.QtCore import QSize
-    from PySide6.QtGui import QColor, QImage
+    from PySide6.QtGui import QColor, QImage, QPalette
     from PySide6.QtTest import QTest
 except ImportError:
     gui = None
@@ -816,6 +816,50 @@ Name            : mesa\nDescription     : Grafika\nInstalled Size  : 90.00 MiB\n
             found = space.read()
         self.assertEqual([(p.name, p.size, p.important) for p in found.programs], [("gtest", "5.00 MiB", False), ("mesa", "90.00 MiB", True)])
         self.assertEqual((found.files, found.files_size, found.keep, found.snapshots), (3, "1.29 GiB", 2, True))
+
+    def test_failed_read_is_not_clean(self):
+        broken = lambda cmd, timeout=60: (1, "", "error: baza") if cmd[0] == "pacman" else (0, "==> no candidate packages found", "")  # noqa: E731
+        with mock.patch.object(checks, "run", broken), mock.patch.object(space.config, "load", config.Config):
+            found = space.read()
+        self.assertEqual((found.programs, found.clean, found.candidates), ([], False, False))
+        self.assertIn("baza", found.programs_error)
+        with self.pacman(orphans=""), mock.patch.object(space.config, "load", config.Config):
+            self.assertEqual(space.read().programs_error, "")
+        self.assertTrue(space.Space().clean)
+        self.assertFalse(space.Space(files_error="x").clean)
+        self.assertTrue(space.Space([space.Program("mesa", "", "", True)]).clean)  # chroniony to nie kandydat
+
+    def test_total_size(self):
+        self.assertEqual(space.total_size(["12.34 MiB", "12.34 MiB"]), "24.68 MiB")
+        self.assertEqual(space.total_size(["512.00 KiB", "0.00 B", "2.00 GiB"]), "2.0 GiB")
+        self.assertEqual(space.total_size(["1.00 MiB", ""]), "")  # niepelna suma wprowadzalaby w blad
+
+    def test_disk_usage(self):
+        lines = ["/             297.8 GiB wolne z 475.9 GiB", "/boot           771 MiB wolne z 1022 MiB",
+                 "/mnt/moje dane 512 MiB free of 2.0 GiB", "/zero 0 MiB wolne z 0 MiB", "cos innego"]
+        found, other = simple.disk_usage(Item("disk", "", OK, "", lines))
+        self.assertEqual([(u.mount, u.percent_free and round(u.percent_free, 1)) for u in found],
+                         [("/", 62.6), ("/boot", 75.4), ("/mnt/moje dane", 25.0), ("/zero", None)])
+        self.assertEqual(other, ["cos innego"])
+        self.assertEqual(simple.disk_usage(None), ([], []))
+        with mock.patch.object(checks, "mounted", lambda root: [("/dev/a", "/")]):  # prawdziwy format kontroli
+            real, other = simple.disk_usage(checks.disk(Path("/")))
+        self.assertEqual(([u.mount for u in real], other), (["/"], []))
+
+    def test_space_state(self):
+        def state(key, level, *names):
+            found = simple.space_state(Item(key, "", level, "", ["o", "", *names] if names else []))
+            return found.icon, found.mascot
+        self.assertEqual(state("cache", INFO), ("state_info", ""))
+        self.assertEqual(state("foreign", INFO, "yay"), ("state_info", ""))
+        self.assertEqual(state("orphans", INFO, "gtest", "mesa"), ("state_info", "clean_work"))
+        self.assertEqual(state("orphans", INFO, "mesa"), ("state_info", ""))
+        self.assertEqual(state("orphans", OK), ("state_ok", "clean_rest"))
+        self.assertEqual(state("disk", OK), ("state_ok", ""))
+        self.assertEqual(state("disk", ERROR), ("state_error", "health_error"))
+        for strange in (UNKNOWN, "nowy"):
+            self.assertEqual(state("cache", strange), ("state_unknown", "health_unknown"))
+        self.assertEqual(simple.health_state(Item("dkms", "", INFO, "")).icon, "state_ok")  # ekran zdrowia bez zmian
 
     def test_plan(self):
         with self.pacman():
@@ -959,18 +1003,20 @@ class GuiTest(Temp):
 
     def test_other_cards_keep_their_screen(self):
         self.window.use_items(self.HEALTH + [Item("cache", "Cache", INFO, "1 GiB, 2")])
-        self.window.open_card(next(c for c in simple.cards(self.window.items) if c.icon == "free_space"))
+        self.window.open_details(("updates", "aur"), "x")
         self.assertIs(self.window.pages.currentWidget(), self.window.details)
         self.window.open_details(None, "x")
         self.assertIs(self.window.pages.currentWidget(), self.window.details)
 
     def test_health_pictures_are_complete(self):
-        for name in {simple.health_icon(k) for k in simple.HEALTH}:
+        for name in {simple.health_icon(k) for k in simple.HEALTH} | {simple.space_icon(k) for k in simple.SPACE} | {"state_info"}:
             for size in (40, 48, 64, 96, 128):
                 image = QImage(str(icons.ASSETS / f"icons/{size}/{name}.png"))
                 self.assertEqual((image.width(), image.height(), image.hasAlphaChannel()), (size, size, True), (name, size))
         for level in (OK, INFO, WARN, ERROR, UNKNOWN):
             self.assertFalse(self.window.icons.mascot(200, 1.0, simple.health_state(Item("dkms", "", level, "")).mascot).isNull())
+        for name in ("clean_work", "clean_rest"):
+            self.assertFalse(self.window.icons.mascot(200, 1.0, name).isNull())
 
     def open_space(self, found=None):
         self.put("skrypt", "")
@@ -994,14 +1040,15 @@ class GuiTest(Temp):
     def test_space_marks_nothing(self):
         view = self.open_space()
         self.assertEqual((view.chosen(), view.remove_button.isEnabled()), ([], False))
-        self.assertFalse(view.list.item(1).flags() & gui.Qt.ItemIsUserCheckable)  # wazny pakiet
+        self.assertFalse(view.table.item(1, 0).flags() & gui.Qt.ItemIsUserCheckable)  # wazny pakiet
+        self.assertIn("Chroniony — pozostaje", view.table.item(1, 3).text())
         self.assertIn("1.29 GiB (3 pliki)", view.files_text.text())
-        view.list.item(0).setCheckState(gui.Qt.Checked)
+        view.table.item(0, 0).setCheckState(gui.Qt.Checked)
         self.assertEqual((view.chosen(), view.remove_button.text()), (["gtest"], "Usuń zaznaczone (1)"))
 
     def test_space_shows_everything_and_needs_agreement(self):
         view = self.open_space()
-        view.list.item(0).setCheckState(gui.Qt.Checked)
+        view.table.item(0, 0).setCheckState(gui.Qt.Checked)
         asked = []
         with mock.patch.object(space, "plan", lambda names: space.Plan(names, ["gtest", "gmock"])), \
              mock.patch.object(view, "ask", lambda *a: asked.append(a)), mock.patch.object(view, "run") as run:
@@ -1012,9 +1059,140 @@ class GuiTest(Temp):
         self.assertEqual((asked[0][0], "gmock" in asked[0][1][1]), ("Usunąć 2 pakiety?", True))
         self.assertEqual(len(asked), 2)
 
+    MOCK = [space.Program(n, "12.34 MiB", f"Opis {n}", n == "mesa") for n in ("gtest", "cmake", "mesa", "jq")]
+    DISK = Item("disk", "Miejsce na dyskach", OK, "wystarczy", ["/   59.5 GiB wolne z 252.0 GiB", "/boot  771 MiB wolne z 1022 MiB"])
+
+    def use_disk(self, disk=None):
+        self.window.show()
+        self.window.use_items([disk or self.DISK, Item("orphans", "Osierocone pakiety", INFO, "1", ["o", "", "gtest"], 1),
+                               Item("cache", "Cache pacmana", INFO, "20 GiB"), Item("foreign", "Spoza repozytoriów", INFO, "60", ["o", "", *map(str, range(60))])])
+
+    def test_space_selection_belongs_to_names(self):
+        self.use_disk()
+        view = self.open_space(space.Space(list(self.MOCK), 3, "6 MiB"))
+        table = view.table
+        self.window.resize(720, 570)
+        self.app.processEvents()
+        self.assertEqual((view.helper.isVisible(), view.helper.side(), view.helper.width()), (True, spacer.HELPER, spacer.HELPER))
+        self.assertEqual(view.content.verticalScrollBar().maximum(), 0)  # w zwyklym oknie bez drugiego przewijania
+        self.window.resize(520, 420)
+        self.app.processEvents()
+        self.assertFalse(view.helper.isVisible())
+        self.assertEqual([table.item(r, 1).text() for r in range(4)], ["gtest", "cmake", "mesa", "jq"])
+        table.setFocus()
+        table.setCurrentCell(3, 3)
+        QTest.keyClick(table, gui.Qt.Key_Space)
+        table.setCurrentCell(2, 0)
+        QTest.keyClick(table, gui.Qt.Key_Space)  # chroniony
+        self.assertEqual((view.chosen(), view.sum.text()), (["jq"], "Rozmiar zaznaczonych: 12.34 MiB"))
+        table.item(0, 0).setCheckState(gui.Qt.Checked)
+        table.sortItems(1, gui.Qt.DescendingOrder)
+        self.assertEqual((view.chosen(), view.sum.text()), (["gtest", "jq"], "Rozmiar zaznaczonych: 24.68 MiB"))
+        for row in range(4):  # widok wymuszony na sile: model i tak nie wypusci chronionego
+            table.item(row, 0).setFlags(table.item(row, 0).flags() | gui.Qt.ItemIsUserCheckable)
+            table.item(row, 0).setCheckState(gui.Qt.Checked)
+        self.assertEqual(view.chosen(), ["gtest", "cmake", "jq"])
+        view.show_space(space.Space(self.MOCK[::-1]))  # odswiezenie zaczyna od pustego wyboru
+        self.assertEqual((view.chosen(), view.remove_button.isEnabled()), ([], False))
+
+    def test_space_boxes_are_visible(self):
+        """Kratka ma sie odcinac od tla w kazdym motywie, takze na podswietlonym wierszu."""
+        old = self.app.palette()
+        self.addCleanup(self.app.setPalette, old)
+        for window, base, text, highlight in (("#eff0f1", "#ffffff", "#232629", "#3daee9"), ("#202326", "#141618", "#fcfcfc", "#3daee9"),
+                                              ("#202326", "#141618", "#fcfcfc", "#1e5774")):
+            palette = QPalette()
+            for role, color in ((QPalette.Window, window), (QPalette.Base, base), (QPalette.AlternateBase, base), (QPalette.Text, text),
+                                (QPalette.WindowText, text), (QPalette.Highlight, highlight), (QPalette.HighlightedText, "#fcfcfc")):
+                palette.setColor(role, QColor(color))
+            self.app.setPalette(palette)
+            table = spacer.PackageTable(self.window.icons)
+            table.resize(500, 200)
+            table.fill([space.Program("a", "1.00 MiB", "", False), space.Program("b", "1.00 MiB", "", False)])
+            table.show()
+            table.setCurrentCell(0, 1)
+            for mark in (gui.Qt.Unchecked, gui.Qt.Checked):
+                for row, behind in ((0, highlight), (1, base)):
+                    table.item(row, 0).setCheckState(mark)
+                    self.app.processEvents()
+                    image, cell = table.viewport().grab().toImage(), table.visualItemRect(table.item(row, 0))
+                    y = cell.center().y()
+                    best = max(theme.contrast(image.pixelColor(x, y), QColor(behind)) for x in range(cell.left() + 3, cell.left() + 9))
+                    self.assertGreater(best, 4.5, (base, highlight, row, mark))
+            table.close()
+
+    def test_space_boxes_react_to_mouse(self):
+        view = self.open_space(space.Space(list(self.MOCK)))
+        self.window.show()
+        self.app.processEvents()
+        table = view.table
+        for row, expected in ((0, ["gtest"]), (2, ["gtest"]), (3, ["gtest", "jq"]), (0, ["jq"])):  # 2 = chroniony
+            QTest.mouseClick(table.viewport(), gui.Qt.LeftButton, pos=table.visualItemRect(table.item(row, 0)).center())
+            self.assertEqual(view.chosen(), expected)
+        QTest.mouseClick(table.viewport(), gui.Qt.LeftButton, pos=table.visualItemRect(table.item(1, 1)).center())
+        QTest.mouseClick(table.viewport(), gui.Qt.RightButton, pos=table.visualItemRect(table.item(1, 0)).center())
+        self.assertEqual(view.chosen(), ["jq"])  # nazwa i prawy przycisk niczego nie zaznaczaja
+
+    def test_space_archibald_tells_only_the_truth(self):
+        P, S = space.Program, space.Space
+        low = Item("disk", "D", ERROR, "malo", self.DISK.details)
+        for found, disk, picture in (
+            (S(), self.DISK, "clean_rest"), (S([P("mesa", "", "", True)]), self.DISK, "clean_rest"), (S(files=3), self.DISK, "clean_work"),
+            (S([P("jq", "", "", False)]), self.DISK, "clean_work"), (S(files_error="x"), self.DISK, "health_unknown"),
+            (S(programs_error="x"), self.DISK, "health_unknown"), (S(files=1, programs_error="x"), self.DISK, "clean_work"),
+            (S(), low, "health_error"), (S(), Item("disk", "D", UNKNOWN, ""), "")):
+            self.use_disk(disk)
+            view = self.open_space(found)
+            self.assertEqual((view.picture(), view.mascot.name), (picture, picture), found)
+            self.assertEqual(view.all_clean.isHidden(), picture != "clean_rest")
+            self.assertEqual(view.programs_icon.isHidden(), bool(found.programs) and not found.programs_error)
+            self.window.pages.setCurrentWidget(self.window.home)
+        self.use_disk()
+        view = self.open_space(S())
+        view.tell("zle", ERROR)
+        view.sync()
+        self.assertEqual(view.picture(), "")
+        view.job = object()  # trwa praca
+        self.assertEqual(view.picture(), "")
+        view.job = None
+
+    def test_space_shows_disk(self):
+        self.use_disk()
+        view = self.open_space()
+        self.assertEqual([view.usage.free.text(), view.usage.total.text(), view.usage.legend.used.text(), view.usage.legend.free.text()],
+                         ["59.5 GiB wolne", "z 252.0 GiB", "Zajęte: 192.5 GiB", "Wolne: 23.6%"])
+        for lines in ([], ["/ 0 MiB wolne z 0 MiB"]):
+            view.show_free([Item("disk", "D", OK, "", lines)])
+            self.assertEqual((view.usage.free.text(), view.usage.bar.isHidden()), ("Brak danych", True))
+
+    def test_space_details(self):
+        self.use_disk()
+        with mock.patch.object(space, "SCRIPT", "/nie/ma"):
+            self.window.open_card(next(c for c in simple.cards(self.window.items) if c.icon == "free_space"))
+        view = self.window.space_details
+        self.assertIs(self.window.pages.currentWidget(), view)
+        self.app.processEvents()
+        self.assertTrue(view.disks.isVisible() and view.intro.isVisible())
+        self.assertTrue(view.view.isHidden() and "Sprawdzono" in view.checked.text())  # liczby sa przy paskach
+        self.assertEqual((view.state.text(), view.mascot.name), ("Stan prawidłowy", ""))
+        view.list.setCurrentRow(3)
+        self.app.processEvents()
+        self.assertEqual((view.state.text(), view.list.item(3).data(gui.Qt.UserRole), view.disks.isVisible()), ("Informacja", "state_info", False))
+        self.assertGreater(view.view.verticalScrollBar().maximum(), 0)
+        self.assertIn("59", view.view.toPlainText())
+
+    def test_space_without_pictures(self):
+        self.use_disk()
+        view = self.open_space()
+        view.icons = view.helper.icons = view.mascot.icons = icons.IconManager(self.root)
+        view.show_space(space.Space(list(self.MOCK), 3, "6 MiB"))
+        view.show_picture()
+        self.assertFalse(self.window.grab().isNull())
+        self.assertTrue(view.files_button.isEnabled() and view.table.rowCount() == 4)
+
     def test_space_plan_error_stops(self):
         view = self.open_space()
-        view.list.item(0).setCheckState(gui.Qt.Checked)
+        view.table.item(0, 0).setCheckState(gui.Qt.Checked)
         with mock.patch.object(space, "plan", lambda names: space.Plan(names, [], "Zle.")), mock.patch.object(view, "ask") as ask:
             view.remove_button.click()
             self.wait_space()
@@ -1034,11 +1212,7 @@ class GuiTest(Temp):
 
     def test_space_nothing_to_do(self):
         view = self.open_space(space.Space())
-        self.assertTrue(view.files_button.isHidden() and view.list.isHidden() and not view.remove_button.isEnabled())
-        view.show_free([Item("disk", "D", OK, "", ["/                412.0 GiB wolne z 930.0 GiB"])])
-        self.assertEqual(view.free.text(), "Dysk systemowy: 412.0 GiB wolne z 930.0 GiB")
-        view.show_free([])
-        self.assertTrue(view.free.isHidden())
+        self.assertTrue(view.files_button.isHidden() and view.table.isHidden() and not view.remove_button.isEnabled())
         view = self.open_space(space.Space(files_error="brak paccache"))
         self.assertIn("brak paccache", view.files_text.text())
 

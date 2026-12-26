@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from . import checks, config
 from .i18n import language, tr
@@ -28,6 +29,30 @@ class Space:
     files_error: str = ""   # dlaczego nie wiadomo
     keep: int = 2
     snapshots: bool = False  # migawki tego samego dysku moga jeszcze trzymac usuniete pliki
+    programs_error: str = ""  # dlaczego lista programow jest nieznana
+
+
+    @property
+    def candidates(self) -> bool:
+        """Czy na pewno jest cos, co wolno usunac."""
+        return self.files > 0 or any(not p.important for p in self.programs)
+
+    @property
+    def clean(self) -> bool:
+        """Czy na pewno nie ma czego usuwac. Nieudany odczyt to nie czystosc."""
+        return not (self.candidates or self.files_error or self.programs_error)
+
+
+def total_size(sizes: list[str]) -> str:
+    """Suma rozmiarow podanych przez pacmana; pusta, gdy ktoregos nie znamy."""
+    units = {"B": 1 / 1024**2, "KiB": 1 / 1024, "MiB": 1, "GiB": 1024, "TiB": 1024**2}
+    total = 0.0
+    for text in sizes:
+        m = re.fullmatch(r"(\d+(?:\.\d+)?) ([KMGT]iB|B)", text)
+        if not m:
+            return ""
+        total += float(m[1]) * units[m[2]]
+    return checks.size(total) if total >= 1024 else f"{total:.2f} MiB"
 
 
 def parse_dry_run(text: str) -> tuple[int, str] | None:
@@ -41,6 +66,9 @@ def parse_dry_run(text: str) -> tuple[int, str] | None:
 def read() -> Space:
     """Tylko czyta; nie wymaga hasla."""
     found = Space([Program(name, size, about, bool(checks.CRITICAL.match(name))) for name, size, about in checks.orphan_packages()])
+    listed = checks.orphans(Path("/"))  # odroznia pusta liste od nieudanego odczytu
+    if listed.level == checks.UNKNOWN or listed.count != len(found.programs):
+        found.programs_error = "\n".join(listed.details[:1]) if listed.level == checks.UNKNOWN else tr("brak szczegółów")
     try:
         cfg = config.load()
     except (OSError, ValueError) as exc:

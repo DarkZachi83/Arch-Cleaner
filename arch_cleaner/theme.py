@@ -11,6 +11,9 @@ from .checks import ERROR, INFO, OK, UNKNOWN, WARN
 # Identyfikacja: wylacznie dekoracje, bo na jasnym tle te kolory sa zbyt slabe dla tekstu.
 ARCH_BLUE, VIOLET, GOLD, ICE, STONE = "#1793D1", "#8263D5", "#FFC85C", "#B6E9F7", "#A3AEC1"
 
+# Pasek dysku: zajete i wolne. Oba widac na jasnym i ciemnym tle; liczby sa zawsze obok.
+USED, FREE = "#80868b", "#2b7fb0"
+
 # Stany jako tekst: (jasny motyw, ciemny motyw), kontrast co najmniej 4,5:1 (pilnuje tego test).
 STATES = {
     OK: ("#176a32", "#6cd08a"), INFO: ("#1f5fae", "#83b8f2"), UNKNOWN: ("#5f6368", "#b0b4b8"),
@@ -30,6 +33,15 @@ def mix(base: QColor, tint: str, amount: float) -> QColor:
     other = QColor(tint)
     return QColor(*(round(a * (1 - amount) + b * amount) for a, b in
                     zip((base.red(), base.green(), base.blue()), (other.red(), other.green(), other.blue()))))
+
+
+def contrast(a: QColor, b: QColor) -> float:
+    """Kontrast wedlug WCAG: od 1 (nie widac) do 21."""
+    def light(c: QColor) -> float:
+        parts = (v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in (c.redF(), c.greenF(), c.blueF()))
+        return sum(weight * v for weight, v in zip((0.2126, 0.7152, 0.0722), parts))
+    high, low = sorted((light(a), light(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
 
 
 def header_color(window: QColor) -> QColor:

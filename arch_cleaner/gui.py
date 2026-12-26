@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__, checks, i18n, restore, simple, space, state, update
-from .health import HealthView
+from .health import CategoryView
 from .i18n import tr
 from .icons import IconManager, IconView
 from .theme import HeaderPanel, state_color
@@ -223,9 +223,11 @@ class Window(QMainWindow):
         bottom.addWidget(self.menu_button)
         layout.addLayout(bottom)
         self.build_details()
-        self.health = HealthView(self.icons)
-        self.health.back.connect(lambda: self.pages.setCurrentWidget(self.home))
-        self.pages.addWidget(self.health)
+        self.health = CategoryView(self.icons, tr("Zdrowie komputera"))
+        self.space_details = CategoryView(self.icons, tr("Zwolnij miejsce"), simple.space_state, simple.space_icon, bars=True)
+        for view in (self.health, self.space_details):
+            view.back.connect(lambda: self.pages.setCurrentWidget(self.home))
+            self.pages.addWidget(view)
         self.updater = UpdateView(self.icons)
         self.updater.back.connect(lambda: self.pages.setCurrentWidget(self.home))
         self.updater.finished.connect(lambda fresh: self.refresh() if fresh else None)
@@ -315,8 +317,8 @@ class Window(QMainWindow):
             self.rows.addWidget(row)
         if self.pages.currentWidget() is self.details:
             self.fill_list()
-        elif self.pages.currentWidget() is self.health:
-            self.health.fill(self.shown())
+        elif self.pages.currentWidget() in (self.health, self.space_details):
+            self.pages.currentWidget().fill(self.shown())
 
     def use_items(self, items: list[checks.Item]) -> None:
         self.items = items
@@ -340,11 +342,12 @@ class Window(QMainWindow):
 
     def open_details(self, keys: tuple[str, ...] | None, title: str) -> None:
         self.keys = keys
-        if keys and set(keys) <= set(simple.HEALTH):
-            self.health.open(self.shown(), title)
-            self.pages.setCurrentWidget(self.health)
-            self.health.list.setFocus()
-            return
+        for view, group in ((self.health, simple.HEALTH), (self.space_details, simple.SPACE)):
+            if keys and set(keys) <= set(group):
+                view.open(self.shown(), title)
+                self.pages.setCurrentWidget(view)
+                view.list.setFocus()
+                return
         self.details_title.setText(title)
         self.fill_list()
         self.pages.setCurrentWidget(self.details)

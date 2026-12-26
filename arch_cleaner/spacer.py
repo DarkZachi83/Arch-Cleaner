@@ -5,18 +5,29 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QObject, QProcess, QRunnable, Qt, QThreadPool, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QProcess, QRectF, QRunnable, QSize, Qt, QThreadPool, Signal
+from PySide6.QtGui import QColor, QPainter, QPalette, QPen
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout, QWidget,
+    QAbstractItemView, QFrame, QHBoxLayout, QHeaderView, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
+    QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from . import checks, space, state
+from . import checks, simple, space, state
+from .health import MascotView
 from .i18n import plural, tr
 from .icons import IconManager, IconView
-from .theme import state_color
+from .theme import FREE, contrast, state_color
 from .updater import big, words
+from .usage import DiskSummary
 from .vial import MagicProgressIndicator
 
+HEAD_ICON, SECTION_ICON, STATE_ICON = 48, 40, 24  # px, przed skalowaniem ekranu
+BOX = 16       # kratka wyboru w tabeli
+HELPER = 88   # Archibald obok dysku, gdy na dole jest tabela
+WIDE = 600     # wezsze okno oddaje jego miejsce liczbom
+CHOICE, NAME, SIZE, ABOUT = range(4)
+ID = Qt.UserRole
+GAP = "\u2002\u2002"  # odstep miedzy rozmiarem przy prawej krawedzi a opisem
 IN_MESSAGE = 12  # tyle pozycji miesci sie w pytaniu; reszta trafia do rozwijanych szczegolow
 
 
@@ -43,6 +54,120 @@ def fresh_items() -> list[checks.Item]:
     return [check(Path("/")) for check in (checks.orphans, checks.cache, checks.disk)]
 
 
+class CheckDelegate(QStyledItemDelegate):
+    """Kratka wyboru rysowana samodzielnie: w ciemnym motywie styl systemu bywa prawie niewidoczny."""
+
+    def initStyleOption(self, option, index) -> None:  # noqa: N802 — nazwa z Qt
+        super().initStyleOption(option, index)
+        option.features &= ~QStyleOptionViewItem.HasCheckIndicator  # tylko rysowanie; stan zostaje w modelu
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
+        super().paint(painter, option, index)
+        if not index.flags() & Qt.ItemIsUserCheckable:
+            return
+        colors, chosen = option.palette, bool(option.state & QStyle.State_Selected)
+        area = QRectF(option.rect.left() + 5, option.rect.center().y() - BOX // 2, BOX, BOX)  # pelne piksele: ostra linia
+        marked = index.data(Qt.CheckStateRole) in (Qt.Checked, Qt.Checked.value)
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        behind = colors.color(QPalette.Highlight if chosen else QPalette.Base)
+        edge = max((colors.color(role) for role in (QPalette.Text, QPalette.Base, QPalette.HighlightedText)), key=lambda c: contrast(c, behind))
+        painter.setPen(QPen(edge, 2))
+        painter.setBrush(QColor(FREE) if marked else colors.color(QPalette.Base))
+        painter.drawRoundedRect(area, 3, 3)
+        if marked:
+            painter.setPen(QPen(QColor("white"), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawPolyline([area.topLeft() + QPointF(BOX * x, BOX * y) for x, y in ((0.24, 0.53), (0.43, 0.71), (0.77, 0.31))])
+        painter.restore()
+
+    def editorEvent(self, event, model, option, index) -> bool:  # noqa: N802 — nazwa z Qt
+        """Klikniecie w dowolne miejsce komorki zmienia wybor, tylko gdy model na to pozwala."""
+        if event.type() != QEvent.MouseButtonRelease or event.button() != Qt.LeftButton \
+                or not index.flags() & Qt.ItemIsUserCheckable or not option.rect.contains(event.position().toPoint()):
+            return False
+        marked = index.data(Qt.CheckStateRole) in (Qt.Checked, Qt.Checked.value)
+        return model.setData(index, Qt.Unchecked if marked else Qt.Checked, Qt.CheckStateRole)
+
+
+class PackageTable(QTableWidget):
+    """Pakiety do wyboru. Zaznaczenie nalezy do nazwy pakietu, a nie do numeru wiersza."""
+
+    def __init__(self, icons: IconManager) -> None:
+        super().__init__(0, 4)
+        self.icons = icons
+        self.setHorizontalHeaderLabels([tr("Wybór"), tr("Pakiet"), tr("Rozmiar"), GAP + tr("Opis / status")])
+        head = self.horizontalHeader()
+        for column in (CHOICE, NAME, SIZE):
+            head.setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        head.setSectionResizeMode(ABOUT, QHeaderView.Stretch)
+        head.setMinimumSectionSize(60)
+        head.setHighlightSections(False)
+        for column in (CHOICE, NAME, ABOUT):
+            self.horizontalHeaderItem(column).setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.horizontalHeaderItem(SIZE).setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.verticalHeader().hide()
+        self.verticalHeader().setDefaultSectionSize(max(30, self.fontMetrics().height() + 12))
+        self.setShowGrid(False)
+        self.setAlternatingRowColors(True)
+        self.setWordWrap(False)
+        self.setTabKeyNavigation(False)  # Tab przechodzi do przyciskow
+        self.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.setMinimumHeight(self.sizeHint().height())
+        self.setItemDelegateForColumn(CHOICE, CheckDelegate(self))
+
+    def sizeHint(self) -> QSize:  # noqa: N802 — nazwa z Qt
+        """Kilka wierszy wystarczy; reszte miejsca daje uklad, a dluga liste sie przewija."""
+        return QSize(300, 4 * self.verticalHeader().defaultSectionSize())
+
+    def fill(self, programs: list[space.Program]) -> None:
+        self.blockSignals(True)
+        self.setRowCount(0)
+        self.setRowCount(len(programs))
+        for row, p in enumerate(programs):
+            kept = tr("Chroniony — pozostaje")
+            about = "  •  ".join(filter(None, [kept, p.about])) if p.important else p.about
+            choice, *rest = cells = [QTableWidgetItem(t) for t in ("", p.name, p.size, GAP + about)]
+            for cell in cells:
+                cell.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                cell.setToolTip("\n".join(filter(None, [p.name, about])))
+                cell.setData(ID, p.name)
+            if p.important:
+                choice.setIcon(self.icons.icon("state_ok"))
+                choice.setData(Qt.AccessibleTextRole, f"{p.name}: {kept}")
+            else:
+                choice.setFlags(choice.flags() | Qt.ItemIsUserCheckable)
+                choice.setCheckState(Qt.Unchecked)  # decyzja zawsze nalezy do czlowieka
+                choice.setData(Qt.AccessibleTextRole, p.name)
+            rest[0].setFont(self.bold())
+            if p.important:
+                rest[2].setFont(self.bold())
+            rest[1].setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            for column, cell in enumerate(cells):
+                self.setItem(row, column, cell)
+        self.blockSignals(False)
+
+    def bold(self):
+        font = self.font()
+        font.setBold(True)
+        return font
+
+    def marked(self) -> set[str]:
+        cells = [self.item(row, CHOICE) for row in range(self.rowCount())]
+        return {c.data(ID) for c in cells if c.flags() & Qt.ItemIsUserCheckable and c.checkState() == Qt.Checked}
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 — nazwa z Qt
+        """Spacja zaznacza pakiet z biezacego wiersza, niezaleznie od kolumny."""
+        cell = self.item(self.currentRow(), CHOICE)
+        if event.key() == Qt.Key_Space and cell is not None:
+            if cell.flags() & Qt.ItemIsUserCheckable:
+                cell.setCheckState(Qt.Unchecked if cell.checkState() == Qt.Checked else Qt.Checked)
+            return
+        super().keyPressEvent(event)
+
+
 class SpaceView(QWidget):
     back = Signal()
     details = Signal()
@@ -58,9 +183,17 @@ class SpaceView(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 16)
         layout.setSpacing(10)
-        layout.addWidget(big(tr("Zwolnij miejsce")))
-        self.free = words()
-        layout.addWidget(self.free)
+        self.disk: checks.Item | None = None
+        self.level = checks.OK  # ostatniego komunikatu
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        top.addWidget(IconView(icons.icon("free_space"), HEAD_ICON))
+        titles = QVBoxLayout()
+        titles.setSpacing(0)
+        titles.addWidget(big(tr("Zwolnij miejsce")))
+        titles.addWidget(words(tr("Dysk systemowy")))
+        top.addLayout(titles, 1)
+        layout.addLayout(top)
         line = QHBoxLayout()
         line.setSpacing(8)
         self.result_icon = IconView(icons.icon("state_ok"), 24)
@@ -69,34 +202,44 @@ class SpaceView(QWidget):
         line.addWidget(self.result, 1)
         layout.addLayout(line)
 
-        self.content = QWidget()
-        column = QVBoxLayout(self.content)
+        body = QWidget()
+        column = QVBoxLayout(body)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(8)
-        row = QHBoxLayout()
-        texts = QVBoxLayout()
-        texts.setSpacing(2)
-        texts.addWidget(self.heading(tr("Stare pliki instalacyjne")))
-        self.files_text = words()
-        texts.addWidget(self.files_text)
+        self.panel = QFrame()
+        self.panel.setFrameShape(QFrame.StyledPanel)
+        self.panel.setBackgroundRole(QPalette.Base)
+        self.panel.setAutoFillBackground(True)
+        inside = QHBoxLayout(self.panel)
+        inside.setContentsMargins(12, 6, 12, 6)
+        self.usage = DiskSummary()
+        self.helper = MascotView(icons, HELPER, HELPER)
+        self.helper.setFixedSize(HELPER, HELPER)
+        self.helper.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        inside.addWidget(self.usage, 1, Qt.AlignVCenter)
+        inside.addWidget(self.helper, 0, Qt.AlignVCenter)
+        column.addWidget(self.panel)
+        self.files_text, self.files_icon = words(), IconView(icons.icon("state_unknown"), STATE_ICON)
         self.files_button = QPushButton(tr("Usuń stare pliki"))
         self.files_button.clicked.connect(self.clean)
-        row.addLayout(texts, 1)
-        row.addWidget(self.files_button)
-        column.addLayout(row)
-        rule = QFrame()
-        rule.setFrameShape(QFrame.HLine)
-        rule.setFrameShadow(QFrame.Sunken)
-        column.addWidget(rule)
-        column.addWidget(self.heading(tr("Niepotrzebne programy")))
-        self.programs_text = words()
-        column.addWidget(self.programs_text)
-        self.list = QListWidget()
-        self.list.setAccessibleName(tr("Niepotrzebne programy"))
-        self.list.itemChanged.connect(self.sync)
-        column.addWidget(self.list, 1)
-        self.filler = QWidget()
-        column.addWidget(self.filler, 1)
+        column.addLayout(self.section("clean_cache", tr("Stare pliki instalacyjne"), self.files_text, self.files_icon, self.files_button))
+        column.addWidget(self.rule())
+        self.programs_text, self.programs_icon = words(), IconView(icons.icon("state_unknown"), STATE_ICON)
+        column.addLayout(self.section("clean_orphans", tr("Niepotrzebne programy"), self.programs_text, self.programs_icon))
+        self.table = PackageTable(icons)
+        self.table.setAccessibleName(tr("Niepotrzebne programy"))
+        self.table.itemChanged.connect(self.sync)
+        column.addWidget(self.table, 1)
+        self.mascot = MascotView(icons)
+        column.addWidget(self.mascot, 1)
+        self.all_clean = self.heading(tr("Nie ma nic do posprzątania!"))
+        self.all_clean.setAlignment(Qt.AlignCenter)
+        column.addWidget(self.all_clean)
+        self.content = QScrollArea()  # ratuje uklad w niskim oknie i przy duzej czcionce
+        self.content.setWidgetResizable(True)
+        self.content.setFrameShape(QFrame.NoFrame)
+        self.content.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.content.setWidget(body)
         layout.addWidget(self.content, 1)
 
         self.wait = QWidget()
@@ -120,7 +263,10 @@ class SpaceView(QWidget):
         self.remove_button.clicked.connect(self.prepare)
         bottom.addWidget(self.back_button)
         bottom.addWidget(self.details_button)
-        bottom.addStretch(1)
+        self.sum = words()
+        self.sum.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.sum.setToolTip(tr("Tyle zajmują zaznaczone pakiety według pacmana. Na dysku może wrócić inna ilość miejsca."))
+        bottom.addWidget(self.sum, 1)
         bottom.addWidget(self.remove_button)
         layout.addLayout(bottom)
         self.sync()
@@ -132,6 +278,26 @@ class SpaceView(QWidget):
         font.setBold(True)
         label.setFont(font)
         return label
+
+    @staticmethod
+    def rule() -> QFrame:
+        line = QFrame()
+        line.setFrameShape(QFrame.HLine)
+        line.setFrameShadow(QFrame.Sunken)
+        return line
+
+    def section(self, icon: str, title: str, text: QWidget, *right: QWidget) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        row.addWidget(IconView(self.icons.icon(icon), SECTION_ICON))
+        texts = QVBoxLayout()
+        texts.setSpacing(2)
+        texts.addWidget(self.heading(title))
+        texts.addWidget(text)
+        row.addLayout(texts, 1)
+        for part in right:
+            row.addWidget(part)
+        return row
 
     @property
     def deleting(self) -> bool:
@@ -150,12 +316,38 @@ class SpaceView(QWidget):
 
     # ------------------------------------------------------------ wyswietlanie
     def show_free(self, items: list[checks.Item]) -> None:
-        disk = next((i for i in items if i.key == "disk"), None)
-        mount, *rest = disk.details[0].split() if disk and disk.details else [""]
-        self.free.setText(tr("Dysk systemowy: {}", " ".join(rest)) if mount == "/" else "")
-        self.free.setVisible(bool(self.free.text()))
+        """Miejsce na dysku systemowym z ostatniej kontroli; tu nic nie jest mierzone."""
+        self.disk = simple.by_key(items).get("disk")
+        self.usage.show_usage(next((u for u in simple.disk_usage(self.disk)[0] if u.mount == "/"), None))
+
+    def picture(self) -> str:
+        """Archibald pokazuje tylko to, co naprawde wiadomo."""
+        found = self.space
+        if found is None or self.busy:
+            return ""
+        if found.candidates:
+            return "clean_work"
+        if found.files_error or found.programs_error:
+            return "health_unknown"
+        if self.disk is not None and self.disk.level == checks.ERROR:
+            return "health_error"  # nie ma czego usuwac, a miejsca brakuje
+        return "clean_rest" if self.level == checks.OK and self.disk is not None and self.disk.level == checks.OK else ""
+
+    def show_picture(self) -> None:
+        name, table = self.picture(), bool(self.space and self.space.programs)
+        self.helper.show_state(name)
+        self.helper.setVisible(bool(name) and table and self.width() >= WIDE)
+        self.mascot.show_state(name)
+        self.mascot.setVisible(not table)
+        self.all_clean.setVisible(name == "clean_rest")
+        self.all_clean.setStyleSheet(f"color: {state_color(checks.OK)}")
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 — nazwa z Qt
+        super().resizeEvent(event)
+        self.show_picture()
 
     def tell(self, text: str, level: str = checks.OK) -> None:
+        self.level = level
         self.result.setText(text)
         self.result.setStyleSheet(f"color: {state_color(level)}")
         self.result_icon.set_icon(self.icons.icon({checks.OK: "state_ok", checks.WARN: "state_attention"}.get(level, "state_error")))
@@ -163,8 +355,9 @@ class SpaceView(QWidget):
         self.result_icon.setVisible(bool(text))
 
     def chosen(self) -> list[str]:
-        programs = self.space.programs if self.space else []
-        return [p.name for row, p in enumerate(programs) if not p.important and self.list.item(row).checkState() == Qt.Checked]
+        """Nazwy z modelu, nie z ekranu: chroniony pakiet nie przejdzie, nawet gdyby widok go zaznaczyl."""
+        marked = self.table.marked()
+        return [p.name for p in (self.space.programs if self.space else []) if p.name in marked and not p.important]
 
     def sync(self) -> None:
         self.content.setVisible(not self.busy and self.space is not None)
@@ -172,9 +365,13 @@ class SpaceView(QWidget):
         self.vial.set_active(self.busy)
         self.back_button.setEnabled(not self.deleting)
         self.details_button.setEnabled(not self.busy)
-        number = 0 if self.busy else len(self.chosen())
+        chosen = [] if self.busy else self.chosen()
+        number = len(chosen)
+        total = space.total_size([p.size for p in self.space.programs if p.name in chosen]) if chosen else ""
+        self.sum.setText(tr("Rozmiar zaznaczonych: {}", total) if total else "")
         self.remove_button.setText(tr("Usuń zaznaczone ({})", number))
         self.remove_button.setEnabled(number > 0)
+        self.show_picture()
 
     def show_space(self, found: space.Space) -> None:
         self.space = found
@@ -187,21 +384,24 @@ class SpaceView(QWidget):
             text = tr("Nie ma czego usuwać. Zostawiam po {} ostatnie wersje każdego pakietu.", found.keep)
         self.files_text.setText(text)
         self.files_button.setVisible(found.files > 0)
-        self.programs_text.setText(
-            tr("Żaden inny program ich nie wymaga, ale możesz ich używać sam, np. w terminalu lub do budowania programów z AUR. "
-               "Zaznacz tylko to, co na pewno jest zbędne.") if found.programs else tr("Nie ma niepotrzebnych programów."))
-        self.list.blockSignals(True)
-        self.list.clear()
-        for p in found.programs:
-            entry = QListWidgetItem("  •  ".join(filter(None, [p.name, p.size, tr("ważny, zostaje") if p.important else p.about])))
-            entry.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | (Qt.NoItemFlags if p.important else Qt.ItemIsUserCheckable))
-            if not p.important:
-                entry.setCheckState(Qt.Unchecked)  # decyzja zawsze nalezy do czlowieka
-            entry.setToolTip(p.about)
-            self.list.addItem(entry)
-        self.list.blockSignals(False)
-        self.list.setVisible(bool(found.programs))
-        self.filler.setVisible(not found.programs)
+        self.show_known(self.files_icon, found.files_error, found.files > 0)
+        if found.programs_error:
+            text = tr("Nie udało się sprawdzić: {}", found.programs_error)
+        elif found.programs:
+            text = tr("Żaden inny program ich nie wymaga, ale możesz ich używać sam, np. w terminalu lub do budowania programów z AUR. "
+                      "Zaznacz tylko to, co na pewno jest zbędne.")
+        else:
+            text = tr("Nie ma niepotrzebnych programów.")
+        self.programs_text.setText(text)
+        self.show_known(self.programs_icon, found.programs_error, bool(found.programs))
+        self.table.fill(found.programs)
+        self.table.setVisible(bool(found.programs))
+        self.sync()
+
+    def show_known(self, icon: IconView, error: str, something: bool) -> None:
+        """Tarcza, gdy na pewno nie ma czego usuwac; kula, gdy nie wiadomo; nic, gdy decyzja nalezy do czlowieka."""
+        icon.set_icon(self.icons.icon("state_unknown" if error else "state_ok"))
+        icon.setVisible(bool(error) or not something)
 
     # ----------------------------------------------------------------- odczyt
     def background(self, work: Callable, then: Callable, text: str) -> None:
@@ -211,8 +411,10 @@ class SpaceView(QWidget):
 
         def done(result: object) -> None:
             self.job = None
-            then(result)
-            self.sync()
+            try:
+                then(result)
+            finally:
+                self.sync()  # okno nie moze utknac na "Sprawdzam..."
         self.done = done
         self.job.signals.done.connect(self.job_done)
         self.sync()

@@ -53,6 +53,9 @@ consent and password, makes a backup and a restore point, and then installs. AUR
   the baseline and other programs' snapshots are protected. You see the exact list and confirm it with your password.
 - **Free up space** deletes old package files (the last 2 versions stay) and the unneeded programs you select. Nothing is
   selected for you, you see everything that would go, and important packages are protected.
+
+<p align="center"><img src="docs/img/gui-space-en.png" width="620" alt="Free up space: disk usage, old package files and a table of packages; mesa is protected"></p>
+
 - **Computer health** shows the kernel, drivers, services, settings files and disks, each with its state in words and an icon.
 
 <p align="center"><img src="docs/img/gui-health-en.png" width="620" alt="Computer health: kernel and drivers, all good, with Archibald holding a green shield"></p>
@@ -144,7 +147,7 @@ python -m unittest discover -s tests     # window tests run when python-textual 
 - `arch_cleaner/restore.py`, `restorer.py` – restore points in the window: logic, screen
 - `arch_cleaner/space.py`, `spacer.py`, `scripts/arch-space.py` – freeing up space from the window: logic, screen, root script
 - `arch_cleaner/background.py` – how root scripts work for the window: events, log, lock
-- `arch_cleaner/health.py` – the "Computer health" screen; it only shows results
+- `arch_cleaner/health.py`, `usage.py` – categories with details ("Computer health", "Free up space") and disk bars; they only show results
 - `arch_cleaner/icons.py`, `theme.py` – the only places that know the icons and colours
 - `arch_cleaner/en.json` – English texts; Polish ones are in the code and serve as keys
 - `scripts/` – the only parts run with `sudo`
@@ -212,6 +215,9 @@ i hasło, robi kopię i punkt powrotu, a potem instaluje. AUR, Flatpak i pliki `
   programów są chronione. Widzisz dokładną listę i potwierdzasz ją hasłem.
 - **Zwolnij miejsce** usuwa stare pliki instalacyjne (zostają 2 ostatnie wersje) i wybrane niepotrzebne programy. Nic nie jest
   zaznaczone z góry, widzisz wszystko, co zniknie, a ważne pakiety są chronione.
+
+<p align="center"><img src="docs/img/gui-space.png" width="620" alt="Zwolnij miejsce: zajętość dysku, stare pliki instalacyjne i tabela pakietów; mesa jest chroniona"></p>
+
 - **Zdrowie komputera** pokazuje kernel, sterowniki, usługi, pliki z ustawieniami i dyski, każde ze stanem opisanym słowami i ikoną.
 
 <p align="center"><img src="docs/img/gui-health.png" width="620" alt="Zdrowie komputera: kernel i sterowniki, stan prawidłowy, Archibald z zieloną tarczą"></p>
@@ -303,7 +309,7 @@ python -m unittest discover -s tests     # testy okna działają, gdy jest pytho
 - `arch_cleaner/restore.py`, `restorer.py` – punkty powrotu w oknie: logika, ekran
 - `arch_cleaner/space.py`, `spacer.py`, `scripts/arch-space.py` – zwalnianie miejsca z okna: logika, ekran, skrypt administratora
 - `arch_cleaner/background.py` – jak skrypty administratora pracują dla okna: zdarzenia, log, blokada
-- `arch_cleaner/health.py` – ekran „Zdrowie komputera”; tylko pokazuje wyniki
+- `arch_cleaner/health.py`, `usage.py` – kategorie ze szczegółami („Zdrowie komputera”, „Zwolnij miejsce”) i paski dysków; tylko pokazują wyniki
 - `arch_cleaner/icons.py`, `theme.py` – jedyne miejsca, które znają ikony i kolory
 - `arch_cleaner/en.json` – teksty angielskie; polskie są w kodzie i służą za klucze
 - `scripts/` – jedyne części uruchamiane przez `sudo`

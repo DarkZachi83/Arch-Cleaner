@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
-from .checks import ERROR, INFO, OK, UNKNOWN, WARN, Item
+from .checks import CRITICAL, ERROR, INFO, OK, UNKNOWN, WARN, Item
 from .i18n import plural, tr
 
 RANK = {OK: 0, INFO: 1, UNKNOWN: 2, WARN: 3, ERROR: 4}
@@ -127,6 +128,47 @@ def health_icon(key: str) -> str:
             "pacnew": "health_pacnew", "disk": "health_disks"}.get(key, "system_health")
 
 
+def space_state(item: Item) -> HealthState:
+    """Wynik kontroli w szczegolach "Zwolnij miejsce". Informacja to nie sukces ani wezwanie do sprzatania."""
+    found = health_state(item)
+    if item.level == INFO:
+        # Tylko o osieroconych wiadomo, czy jest co sprzatac; wazne pakiety i tak zostaja.
+        names = [n for n in item.details[2:] if n and not CRITICAL.match(n)] if item.key == "orphans" else []
+        return HealthState("state_info", tr("Informacja"), "clean_work" if names else "")
+    if item.level == OK:
+        return HealthState(found.icon, found.label, "clean_rest" if item.key == "orphans" else "")
+    return found
+
+
+def space_icon(key: str) -> str:
+    return {"disk": "health_disks", "orphans": "clean_orphans", "cache": "clean_cache", "foreign": "clean_foreign"}.get(key, "free_space")
+
+
+@dataclass
+class Usage:
+    mount: str
+    free: float   # MiB
+    total: float  # MiB
+
+    @property
+    def percent_free(self) -> float | None:
+        """None = nie da sie policzyc; nigdy nie udajemy 0% ani 100%."""
+        return 100 * self.free / self.total if self.total > 0 and 0 <= self.free <= self.total else None
+
+
+def disk_usage(item: Item | None) -> tuple[list[Usage], list[str]]:
+    """Liczby z wyniku kontroli dyskow i wiersze, ktorych nie rozumiem. Dysku drugi raz nie mierzymy."""
+    found, other = [], []
+    for line in item.details if item else []:
+        m = re.fullmatch(r"(/.*?)\s+([\d.]+) (MiB|GiB) \w+ \w+ ([\d.]+) (MiB|GiB)", line.strip())
+        try:
+            free, total = (float(m[n]) * (1024 if m[n + 1] == "GiB" else 1) for n in (2, 4))
+            found.append(Usage(m[1], free, total))
+        except (TypeError, ValueError):
+            other.append(line)
+    return found, other
+
+
 def plain_name(key: str) -> str:
     return {
         "kernel": tr("sterowniki"), "dkms": tr("dodatkowe sterowniki"), "services": tr("programy w tle"),
@@ -146,7 +188,7 @@ def explain(key: str) -> str:
         "services": tr("Programy, które działają w tle, np. sieć czy drukarki."),
         "network": tr("Foldery z innego komputera lub serwera w Twojej sieci."),
         "pacnew": tr("Nowe wersje plików z ustawieniami. System ich nie podmienia, żeby nie skasować Twoich zmian."),
-        "orphans": tr("Dodatki po innych programach, których nic już nie używa."),
+        "orphans": tr("Dodatki po innych programach, których nic już nie wymaga. Możesz jednak używać ich sam, więc sprawdź, zanim coś usuniesz."),
         "snapshots": tr("Zapisany stan systemu, do którego można wrócić."),
         "foreign": tr("Programy zainstalowane spoza oficjalnych źródeł."),
         "disk": tr("Aktualizacje potrzebują wolnego miejsca."),

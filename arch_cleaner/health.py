@@ -1,13 +1,14 @@
-"""Ekran "Zdrowie komputera" (PySide6): lista kategorii i szczegoly. Tylko pokazuje wyniki, niczego nie sprawdza."""
+"""Lista kategorii i szczegoly: "Zdrowie komputera" i "Zwolnij miejsce" (PySide6). Tylko pokazuje wyniki, niczego nie sprawdza."""
 
 from __future__ import annotations
 
 import time
+from typing import Callable
 
 from PySide6.QtCore import QRect, QSize, Qt, Signal
 from PySide6.QtGui import QKeySequence, QPainter
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QSizePolicy, QSplitter, QStyle,
+    QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStyle,
     QStyledItemDelegate, QStyleOptionViewItem, QTextBrowser, QVBoxLayout, QWidget,
 )
 
@@ -15,6 +16,7 @@ from . import checks, simple
 from .i18n import tr
 from .icons import IconManager, IconView
 from .theme import state_color
+from .usage import DiskList
 
 # px, przed skalowaniem ekranu
 CATEGORY_ICON, STATE_ICON, ROW, HEAD_ICON, GAP = 40, 24, 52, 64, 8
@@ -67,9 +69,9 @@ class ResultText(QTextBrowser):
 class MascotView(QWidget):
     """Archibald w wolnym miejscu pod szczegolami. Niczego nie wymusza i nie przejmuje fokusu."""
 
-    def __init__(self, icons: IconManager) -> None:
+    def __init__(self, icons: IconManager, smallest: int = MASCOT_MIN, biggest: int = MASCOT_MAX) -> None:
         super().__init__()
-        self.icons, self.name = icons, ""
+        self.icons, self.name, self.smallest, self.biggest = icons, "", smallest, biggest
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.setFocusPolicy(Qt.NoFocus)
 
@@ -79,8 +81,8 @@ class MascotView(QWidget):
 
     def side(self) -> int:
         """Bok rysunku; 0, gdy jest za ciasno."""
-        side = min(self.width(), self.height(), MASCOT_MAX)
-        return side if side >= MASCOT_MIN else 0
+        side = min(self.width(), self.height(), self.biggest)
+        return side if side >= self.smallest else 0
 
     def paintEvent(self, event) -> None:  # noqa: N802 — nazwa z Qt
         side = self.side()
@@ -92,12 +94,29 @@ class MascotView(QWidget):
         QPainter(self).drawPixmap(area.topLeft(), picture)
 
 
-class HealthView(QWidget):
+class DiskArea(QScrollArea):
+    """Paski dyskow: tyle miejsca, ile trzeba; gdy brakuje, przewija."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFrameShape(QFrame.NoFrame)
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+        self.disks = DiskList()
+        self.setWidget(self.disks)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 — nazwa z Qt
+        return QSize(200, self.disks.sizeHint().height())
+
+
+class CategoryView(QWidget):
     back = Signal()
 
-    def __init__(self, icons: IconManager) -> None:
+    def __init__(self, icons: IconManager, name: str, state: Callable[[checks.Item], simple.HealthState] = simple.health_state,
+                 icon: Callable[[str], str] = simple.health_icon, bars: bool = False) -> None:
         super().__init__()
-        self.icons = icons
+        self.icons, self.state_of, self.icon_of, self.bars = icons, state, icon, bars
         self.items: list[checks.Item] = []
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 16)
@@ -111,7 +130,7 @@ class HealthView(QWidget):
         layout.addLayout(top)
 
         self.list = QListWidget()
-        self.list.setAccessibleName(tr("Zdrowie komputera"))
+        self.list.setAccessibleName(name)
         self.list.setIconSize(QSize(CATEGORY_ICON, CATEGORY_ICON))
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.setItemDelegate(CategoryDelegate(icons, self.list))
@@ -123,7 +142,7 @@ class HealthView(QWidget):
         column.setSpacing(10)
         head = QHBoxLayout()
         head.setSpacing(12)
-        self.icon = IconView(icons.icon("system_health"), HEAD_ICON)
+        self.icon = IconView(icons.icon(icon("")), HEAD_ICON)
         self.name = self.label(bold=True, scale=1.3)
         self.summary = self.label()
         words = QVBoxLayout()
@@ -142,9 +161,15 @@ class HealthView(QWidget):
         line.addWidget(self.state_icon)
         line.addWidget(self.state, 1)
         column.addLayout(line)
+        self.intro = self.label()  # opis nad paskami dyskow
+        column.addWidget(self.intro)
+        self.disks = DiskArea()
+        column.addWidget(self.disks)
         self.view = ResultText()
         self.view.setAccessibleName(tr("Szczegóły"))
         column.addWidget(self.view)
+        self.checked = self.label()  # data pod paskami dyskow
+        column.addWidget(self.checked)
         self.mascot = MascotView(icons)
         column.addWidget(self.mascot, 1)
 
@@ -181,8 +206,8 @@ class HealthView(QWidget):
         self.list.blockSignals(True)
         self.list.clear()
         for item in items:
-            state = simple.health_state(item)
-            entry = QListWidgetItem(self.icons.icon(simple.health_icon(item.key)), item.title)
+            state = self.state_of(item)
+            entry = QListWidgetItem(self.icons.icon(self.icon_of(item.key)), item.title)
             entry.setData(STATE_ROLE, state.icon)
             entry.setData(Qt.AccessibleTextRole, f"{item.title}: {state.label}")
             entry.setToolTip(f"{item.title}: {state.label}")
@@ -197,17 +222,29 @@ class HealthView(QWidget):
         if not 0 <= row < len(self.items):
             for part in (self.name, self.summary, self.state, self.view):
                 part.clear()
+            for part in (self.intro, self.disks, self.checked):
+                part.hide()
             self.mascot.show_state("")
             return
         item = self.items[row]
-        state = simple.health_state(item)
-        self.icon.set_icon(self.icons.icon(simple.health_icon(item.key)))
+        state = self.state_of(item)
+        self.icon.set_icon(self.icons.icon(self.icon_of(item.key)))
         self.name.setText(item.title)
         self.summary.setText(item.summary)
         self.state_icon.set_icon(self.icons.icon(state.icon))
         self.state.setText(state.label)
         self.state.setStyleSheet(f"color: {state_color(item.level)}")
         when = time.strftime("%d.%m.%Y %H:%M", time.localtime(item.checked_at))
-        self.view.setPlainText("\n\n".join(filter(None, [
-            simple.explain(item.key), "\n".join(item.details), tr("Sprawdzono: {}", when)])))
+        disks, details = simple.disk_usage(item) if self.bars and item.key == "disk" else ([], item.details)
+        explained = simple.explain(item.key)
+        self.intro.setText(explained)
+        self.intro.setVisible(bool(disks))
+        self.disks.setVisible(bool(disks))
+        self.disks.disks.show_disks(disks)
+        self.disks.updateGeometry()
+        checked = tr("Sprawdzono: {}", when)
+        self.checked.setText(checked)
+        self.checked.setVisible(bool(disks))
+        self.view.setPlainText("\n".join(details) if disks else "\n\n".join(filter(None, [explained, "\n".join(details), checked])))
+        self.view.setVisible(bool(details) or not disks)
         self.mascot.show_state(state.mascot)
