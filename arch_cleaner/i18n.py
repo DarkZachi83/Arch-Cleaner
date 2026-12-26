@@ -10,24 +10,18 @@ import json
 import os
 from pathlib import Path
 
+from . import prefs
+
 LANGUAGES = ("pl", "en")
 _current: str | None = None
 _english: dict | None = None
 
 
-def config_file() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
-    return Path(base) / "arch-cleaner" / "config.json"
-
-
 def detect() -> str:
     """Wybor uzytkownika, potem jezyk sesji, na koncu systemu (sudo i systemd czyszcza zmienne)."""
-    try:
-        saved = json.loads(config_file().read_text("utf-8")).get("language")
-        if saved in LANGUAGES:
-            return saved
-    except (OSError, ValueError, AttributeError):
-        pass
+    saved = prefs.load().get("language")
+    if saved in LANGUAGES:
+        return saved
     for name in ("LC_ALL", "LC_MESSAGES", "LANG"):
         value = os.environ.get(name, "").lower()
         if value and value.split(".")[0] not in ("c", "posix"):
@@ -59,9 +53,7 @@ def use(lang: str) -> None:
 def choose(lang: str) -> None:
     """Zmienia jezyk i zapamietuje wybor."""
     use(lang)
-    path = config_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"language": lang}) + "\n", "utf-8")
+    prefs.save("language", lang)
 
 
 def english() -> dict:

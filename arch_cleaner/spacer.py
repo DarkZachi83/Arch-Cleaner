@@ -16,7 +16,7 @@ from . import checks, simple, space, state
 from .health import MascotView
 from .i18n import plural, tr
 from .icons import IconManager, IconView
-from .theme import FREE, contrast, state_color
+from .theme import FREE, contrast, tint
 from .updater import big, words
 from .usage import DiskSummary
 from .vial import MagicProgressIndicator
@@ -234,6 +234,7 @@ class SpaceView(QWidget):
         column.addWidget(self.mascot, 1)
         self.all_clean = self.heading(tr("Nie ma nic do posprzątania!"))
         self.all_clean.setAlignment(Qt.AlignCenter)
+        tint(self.all_clean, checks.OK)
         column.addWidget(self.all_clean)
         self.content = QScrollArea()  # ratuje uklad w niskim oknie i przy duzej czcionce
         self.content.setWidgetResizable(True)
@@ -340,7 +341,6 @@ class SpaceView(QWidget):
         self.mascot.show_state(name)
         self.mascot.setVisible(not table)
         self.all_clean.setVisible(name == "clean_rest")
-        self.all_clean.setStyleSheet(f"color: {state_color(checks.OK)}")
 
     def resizeEvent(self, event) -> None:  # noqa: N802 — nazwa z Qt
         super().resizeEvent(event)
@@ -349,7 +349,7 @@ class SpaceView(QWidget):
     def tell(self, text: str, level: str = checks.OK) -> None:
         self.level = level
         self.result.setText(text)
-        self.result.setStyleSheet(f"color: {state_color(level)}")
+        tint(self.result, level)
         self.result_icon.set_icon(self.icons.icon({checks.OK: "state_ok", checks.WARN: "state_attention"}.get(level, "state_error")))
         self.result.setVisible(bool(text))
         self.result_icon.setVisible(bool(text))

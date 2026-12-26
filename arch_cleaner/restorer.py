@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 from . import checks, restore, state
 from .i18n import plural, tr
 from .icons import IconManager, IconView
-from .theme import state_color
+from .theme import tint
 from .updater import big, words
 from .vial import MagicProgressIndicator
 
@@ -89,7 +89,7 @@ class RestoreView(QWidget):
     # ------------------------------------------------------------ wyswietlanie
     def tell(self, text: str, level: str = checks.OK) -> None:
         self.result.setText(text)
-        self.result.setStyleSheet(f"color: {state_color(level)}")
+        tint(self.result, level)
         self.result_icon.set_icon(self.icons.icon({checks.OK: "state_ok", checks.WARN: "state_attention"}.get(level, "state_error")))
         self.result.setVisible(bool(text))
         self.result_icon.setVisible(bool(text))

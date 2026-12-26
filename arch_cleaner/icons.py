@@ -34,6 +34,8 @@ FALLBACK = {
     "state_restart": ("system-reboot", QStyle.SP_BrowserReload),
     "state_error": ("dialog-error", QStyle.SP_MessageBoxCritical),
     "state_unknown": ("dialog-question", QStyle.SP_MessageBoxQuestion),
+    "theme_light": ("weather-clear", QStyle.SP_FileIcon),
+    "theme_dark": ("weather-clear-night", QStyle.SP_FileIcon),
     "back": ("go-previous", QStyle.SP_ArrowBack),
 }
 # Gdyby zabraklo pliku z ikona restartu, zastapi ja nasza ikona "wymagana uwaga".

@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from arch_cleaner import checks, config, i18n, restore, simple, space, state, update  # noqa: E402
+from arch_cleaner import checks, config, i18n, prefs, restore, simple, space, state, update  # noqa: E402
 from arch_cleaner.checks import ERROR, INFO, OK, UNKNOWN, WARN, Item  # noqa: E402
 
 i18n.use("pl")  # testy sprawdzaja polskie teksty, takze na angielskim systemie
@@ -617,7 +617,7 @@ class LanguageTest(Temp):
     FILES = [Path(__file__).resolve().parent.parent / p for p in (
         "arch_cleaner/checks.py", "arch_cleaner/state.py", "arch_cleaner/app.py", "arch_cleaner/__main__.py",
         "arch_cleaner/simple.py", "arch_cleaner/gui.py", "arch_cleaner/update.py", "arch_cleaner/updater.py",
-        "arch_cleaner/restore.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/usage.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
+        "arch_cleaner/restore.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/usage.py", "arch_cleaner/switch.py", "arch_cleaner/theme.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
 
     def setUp(self):
         super().setUp()
@@ -787,8 +787,8 @@ class AppTest(unittest.IsolatedAsyncioTestCase, Temp):
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
-    from arch_cleaner import gui, icons, spacer, theme
-    from PySide6.QtCore import QSize
+    from arch_cleaner import gui, icons, spacer, switch, theme
+    from PySide6.QtCore import QPoint, QRect, QSize  # noqa
     from PySide6.QtGui import QColor, QImage, QPalette
     from PySide6.QtTest import QTest
 except ImportError:
@@ -1058,6 +1058,131 @@ class GuiTest(Temp):
             run.assert_not_called()
         self.assertEqual((asked[0][0], "gmock" in asked[0][1][1]), ("Usunąć 2 pakiety?", True))
         self.assertEqual(len(asked), 2)
+
+    def with_theme(self):
+        """Osobny plik ustawien i przywrocenie wygladu po tescie."""
+        old = self.app.palette()
+        self.addCleanup(self.app.setPalette, old)
+        self.addCleanup(self.app.setProperty, "KDE_COLOR_SCHEME_PATH", None)
+        p = mock.patch.object(prefs, "file", lambda: self.root / "ustawienia/config.json")
+        p.start()
+        self.addCleanup(p.stop)
+        self.window.show()
+        self.app.processEvents()
+
+    def test_theme_first_start_follows_system(self):
+        self.with_theme()
+        before = self.app.palette()
+        for content in (None, "smieci", "[1]", '{"theme": "rozowy"}', '{"theme": 5}', '{"language": "en"}'):
+            if content is not None:
+                self.put("ustawienia/config.json", content)
+            theme.start()
+            self.assertEqual((theme.saved(), self.app.palette() == before), (None, True), content)
+
+    def test_theme_choice_is_remembered(self):
+        self.with_theme()
+        i18n.choose("pl")
+        buttons = self.window.switch.buttons
+        for mode in (theme.DARK, theme.LIGHT, theme.DARK):
+            buttons[mode].click()
+            self.app.processEvents()
+            self.assertEqual((theme.current(), theme.saved()), (mode, mode))
+            self.assertEqual([m for m, b in buttons.items() if b.isChecked()], [mode])
+        self.assertEqual(prefs.load(), {"language": "pl", "theme": "dark"})
+        i18n.choose("en")  # jezyk nie kasuje motywu
+        i18n.use("pl")
+        self.assertEqual(prefs.load(), {"language": "en", "theme": "dark"})
+        self.app.setPalette(theme.make_palette(theme.LIGHT))
+        theme.start()  # nowe uruchomienie
+        self.assertEqual(theme.current(), theme.DARK)
+        with mock.patch.object(prefs, "save", side_effect=OSError):
+            buttons[theme.LIGHT].click()
+        self.assertEqual(theme.current(), theme.LIGHT)
+
+    def test_theme_uses_plasma_scheme(self):
+        self.with_theme()
+        self.put("dane/color-schemes/BreezeDark.colors", "")
+        with mock.patch.dict(os.environ, {"XDG_DATA_DIRS": str(self.root / "dane"), "XDG_DATA_HOME": str(self.root / "nic")}):
+            theme.apply(theme.DARK)
+        self.assertEqual(self.app.property("KDE_COLOR_SCHEME_PATH"), str(self.root / "dane/color-schemes/BreezeDark.colors"))
+
+    def test_theme_sync_saves_nothing(self):
+        self.with_theme()
+        with mock.patch.object(prefs, "save") as save:
+            self.app.setPalette(theme.make_palette(theme.DARK))  # zmienil system, nie czlowiek
+            for _ in range(5):
+                self.app.processEvents()
+            self.assertTrue(self.window.switch.buttons[theme.DARK].isChecked())
+            save.assert_not_called()
+
+    def test_theme_change_keeps_everything(self):
+        self.with_theme()
+        self.use_disk()
+        view = self.open_space(space.Space(list(self.MOCK) + [space.Program(f"p{n}", "1.00 MiB", "", False) for n in range(40)], 3, "6 MiB"))
+        view.table.item(3, 0).setCheckState(gui.Qt.Checked)
+        view.table.verticalScrollBar().setValue(12)
+        details = self.window.space_details
+        with mock.patch.object(self.window, "refresh") as refresh, mock.patch.object(checks, "run") as run, \
+             mock.patch.object(view, "load") as load, mock.patch.object(view.table, "fill") as fill, mock.patch.object(details, "fill") as fill2:
+            for mode in (theme.DARK, theme.LIGHT):
+                self.window.switch.buttons[mode].click()
+                self.app.processEvents()
+                self.assertEqual((view.chosen(), view.table.verticalScrollBar().value()), (["jq"], 12))
+                self.assertIs(self.window.pages.currentWidget(), view)
+            for forbidden in (refresh, run, load, fill, fill2):
+                forbidden.assert_not_called()
+        self.window.open_details(simple.SPACE, "x")
+        details.list.setCurrentRow(3)
+        self.app.processEvents()
+        details.view.verticalScrollBar().setValue(20)
+        self.window.switch.buttons[theme.DARK].click()
+        self.app.processEvents()
+        self.assertEqual((details.list.currentRow(), details.view.verticalScrollBar().value()), (3, 20))
+        self.assertIn(theme.state_color(INFO), details.state.styleSheet())  # odcien dla ciemnego tla
+
+    def test_theme_switch_covers_nothing(self):
+        self.with_theme()
+        self.use_disk()
+        w = self.window
+        self.assertEqual(len(w.findChildren(type(w.switch))), 1)
+        for size in ((720, 540), (520, 420), (1200, 850)):
+            w.resize(*size)
+            for page in (w.home, w.details, w.health, w.space_details, w.updater, w.restorer, w.spacer):
+                w.pages.setCurrentWidget(page)
+                self.app.processEvents()
+                self.assertTrue(w.switch.isVisible())
+                place = QRect(w.switch.mapTo(w, QPoint(0, 0)), w.switch.size())
+                self.assertTrue(w.rect().contains(place))
+                for kind in (gui.QPushButton, gui.QListWidget, gui.QToolButton):
+                    for other in page.findChildren(kind):
+                        if other.isVisible():
+                            self.assertFalse(place.intersects(QRect(other.mapTo(w, QPoint(0, 0)), other.size())), (size, other.text() if hasattr(other, "text") else other))
+
+    def test_theme_keyboard_and_missing_pictures(self):
+        self.with_theme()
+        light, dark = (self.window.switch.buttons[m] for m in (theme.LIGHT, theme.DARK))
+        self.assertEqual((light.accessibleName(), dark.toolTip()), ("Tryb jasny", "Tryb ciemny"))
+        for key in (gui.Qt.Key_Space, gui.Qt.Key_Return):
+            for button, mode in ((dark, theme.DARK), (light, theme.LIGHT)):
+                button.setFocus()
+                QTest.keyClick(button, key)
+                self.assertEqual(theme.current(), mode)
+        plain = switch.ThemeSwitch(icons.IconManager(self.root))
+        self.assertEqual([b.text() for b in plain.buttons.values()], ["Jasny", "Ciemny"])
+        self.assertFalse(plain.grab().isNull())
+
+    def test_theme_contrast(self):
+        self.with_theme()
+        for mode in (theme.LIGHT, theme.DARK):
+            p = theme.make_palette(mode)
+            for text, back in ((QPalette.WindowText, QPalette.Window), (QPalette.Text, QPalette.Base), (QPalette.Text, QPalette.AlternateBase),
+                               (QPalette.ButtonText, QPalette.Button), (QPalette.HighlightedText, QPalette.Highlight), (QPalette.ToolTipText, QPalette.ToolTipBase)):
+                self.assertGreater(theme.contrast(p.color(text), p.color(back)), 4.5, (mode, text))
+            theme.apply(mode)
+            for level in (OK, INFO, WARN, ERROR, UNKNOWN):
+                for back in (QPalette.Window, QPalette.Base):
+                    self.assertGreater(theme.contrast(QColor(theme.state_color(level)), p.color(back)), 4.5, (mode, level))
+            self.assertGreater(theme.contrast(QColor(theme.FREE), p.color(QPalette.Window)), 3)  # obwodka aktywnego trybu
 
     MOCK = [space.Program(n, "12.34 MiB", f"Opis {n}", n == "mesa") for n in ("gtest", "cmake", "mesa", "jq")]
     DISK = Item("disk", "Miejsce na dyskach", OK, "wystarczy", ["/   59.5 GiB wolne z 252.0 GiB", "/boot  771 MiB wolne z 1022 MiB"])

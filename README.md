@@ -51,6 +51,8 @@ consent and password, makes a backup and a restore point, and then installs. AUR
 - If pacman has an unusual question, such as a package conflict, the update stops before any change.
 - **Restore points** lists the snapshots and deletes the ones you choose, with the same rules as the terminal: the 2 newest,
   the baseline and other programs' snapshots are protected. You see the exact list and confirm it with your password.
+- **Light and dark mode**: the switch in the top right corner changes only this program, not the desktop. Until you use it,
+  the program follows the system.
 - **Free up space** deletes old package files (the last 2 versions stay) and the unneeded programs you select. Nothing is
   selected for you, you see everything that would go, and important packages are protected.
 
@@ -149,6 +151,8 @@ python -m unittest discover -s tests     # window tests run when python-textual 
 - `arch_cleaner/background.py` – how root scripts work for the window: events, log, lock
 - `arch_cleaner/health.py`, `usage.py` – categories with details ("Computer health", "Free up space") and disk bars; they only show results
 - `arch_cleaner/icons.py`, `theme.py` – the only places that know the icons and colours
+- `arch_cleaner/switch.py` – the light and dark mode switch
+- `arch_cleaner/prefs.py` – your choices: language and mode, in `~/.config/arch-cleaner/config.json`
 - `arch_cleaner/en.json` – English texts; Polish ones are in the code and serve as keys
 - `scripts/` – the only parts run with `sudo`
 
@@ -213,6 +217,8 @@ i hasło, robi kopię i punkt powrotu, a potem instaluje. AUR, Flatpak i pliki `
 - Gdy pacman ma nietypowe pytanie, np. o konflikt pakietów, aktualizacja zatrzymuje się przed zmianami.
 - **Punkty powrotu** pokazują migawki i usuwają wybrane, na zasadach z terminala: 2 najnowsze, bazowa i migawki innych
   programów są chronione. Widzisz dokładną listę i potwierdzasz ją hasłem.
+- **Tryb jasny i ciemny**: przełącznik w prawym górnym rogu zmienia tylko ten program, a nie pulpit. Dopóki go nie użyjesz,
+  program ma motyw systemu.
 - **Zwolnij miejsce** usuwa stare pliki instalacyjne (zostają 2 ostatnie wersje) i wybrane niepotrzebne programy. Nic nie jest
   zaznaczone z góry, widzisz wszystko, co zniknie, a ważne pakiety są chronione.
 
@@ -311,6 +317,8 @@ python -m unittest discover -s tests     # testy okna działają, gdy jest pytho
 - `arch_cleaner/background.py` – jak skrypty administratora pracują dla okna: zdarzenia, log, blokada
 - `arch_cleaner/health.py`, `usage.py` – kategorie ze szczegółami („Zdrowie komputera”, „Zwolnij miejsce”) i paski dysków; tylko pokazują wyniki
 - `arch_cleaner/icons.py`, `theme.py` – jedyne miejsca, które znają ikony i kolory
+- `arch_cleaner/switch.py` – przełącznik trybu jasnego i ciemnego
+- `arch_cleaner/prefs.py` – Twoje wybory: język i tryb, w `~/.config/arch-cleaner/config.json`
 - `arch_cleaner/en.json` – teksty angielskie; polskie są w kodzie i służą za klucze
 - `scripts/` – jedyne części uruchamiane przez `sudo`
 

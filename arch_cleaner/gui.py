@@ -11,16 +11,17 @@ import time
 from PySide6.QtCore import QEvent, QObject, QRunnable, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
+    QApplication, QDialog, QDialogButtonBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow,
     QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QTextBrowser, QToolButton,
     QVBoxLayout, QWidget,
 )
 
-from . import __version__, checks, i18n, restore, simple, space, state, update
+from . import __version__, checks, i18n, restore, simple, space, state, theme, update
 from .health import CategoryView
 from .i18n import tr
 from .icons import IconManager, IconView
-from .theme import HeaderPanel, state_color
+from .switch import ThemeSwitch
+from .theme import HeaderPanel, link, state_color, tint
 from .restorer import RestoreView
 from .spacer import SpaceView
 from .updater import UpdateView, update_in_progress
@@ -89,7 +90,7 @@ class CardRow(QFrame):
         if card.level in (checks.WARN, checks.ERROR):
             # Stan ma wlasny symbol, zeby nie zalezal od samego koloru.
             line.addWidget(IconView(icons.icon("state_error" if card.level == checks.ERROR else "state_attention"), STATE_ICON))
-            text.setStyleSheet(f"color: {state_color(card.level)}")
+            tint(text, card.level)
         line.addWidget(text, 1)
         texts.addWidget(title)
         texts.addLayout(line)
@@ -130,10 +131,10 @@ class About(QDialog):
             text.setWordWrap(True)
             text.setAlignment(Qt.AlignCenter)
             layout.addWidget(text)
-        link = QLabel(f'<a href="{CREDITS}" style="color: {state_color(checks.INFO)}">{CREDITS.removeprefix("https://")}</a>')
-        link.setOpenExternalLinks(True)
-        link.setAlignment(Qt.AlignCenter)
-        layout.addWidget(link)
+        page = QLabel()
+        link(page, CREDITS, CREDITS.removeprefix("https://"))
+        page.setAlignment(Qt.AlignCenter)
+        layout.addWidget(page)
         buttons = QDialogButtonBox()
         buttons.addButton(tr("Zamknij"), QDialogButtonBox.RejectRole)
         buttons.rejected.connect(self.reject)
@@ -166,12 +167,34 @@ class Window(QMainWindow):
     def build(self) -> None:
         """Sklada okno; wolane tez po zmianie jezyka."""
         self.pages = QStackedWidget()
-        self.setCentralWidget(self.pages)
+        # Przelacznik lezy w tej samej komorce co ekrany, wiec jest jeden i nie zabiera im wysokosci.
+        self.switch = ThemeSwitch(self.icons)
+        self.switch.chosen.connect(self.choose_theme)
+        frame = QWidget()
+        corner = QGridLayout(frame)
+        corner.setContentsMargins(0, 0, 0, 0)
+        corner.addWidget(self.pages, 0, 0)
+        around = QVBoxLayout()
+        around.setContentsMargins(0, 6, 20, 0)
+        around.addWidget(self.switch)
+        corner.addLayout(around, 0, 0, Qt.AlignTop | Qt.AlignRight)
+        self.switch.raise_()
+        self.setCentralWidget(frame)
         self.home = QWidget()
         self.pages.addWidget(self.home)
         layout = QVBoxLayout(self.home)
-        layout.setContentsMargins(20, 16, 20, 14)
+        layout.setContentsMargins(20, 6, 20, 14)
         layout.setSpacing(10)
+        name = QHBoxLayout()  # pasek z nazwa robi miejsce na przelacznik motywu
+        name.setSpacing(8)
+        name.addWidget(IconView(self.icons.icon("app"), 28))
+        label = QLabel("Arch Cleaner")
+        font = label.font()
+        font.setBold(True)
+        label.setFont(font)
+        label.setMinimumHeight(self.switch.sizeHint().height())
+        name.addWidget(label, 1)
+        layout.addLayout(name)
 
         self.header = HeaderPanel()
         top = QHBoxLayout(self.header)
@@ -296,7 +319,7 @@ class Window(QMainWindow):
         head = simple.headline(self.items)
         self.big_icon.set_icon(self.icons.icon(head.icon))
         self.big_title.setText(head.title)
-        self.big_title.setStyleSheet(f"color: {state_color(head.level)}" if head.level != checks.UNKNOWN else "")
+        tint(self.big_title, head.level if head.level != checks.UNKNOWN else None)
         self.big_text.setText(head.text)
         self.head = head
         self.main_button.setText(tr("Zaktualizuj bezpiecznie") if self.can_update() else
@@ -451,7 +474,19 @@ class Window(QMainWindow):
         """Zmiana motywu jasny/ciemny w trakcie pracy: przelicz kolory stanow."""
         super().changeEvent(event)
         if event.type() == QEvent.PaletteChange and hasattr(self, "head"):
-            QTimer.singleShot(0, self.show_items)
+            QTimer.singleShot(0, self.recolor)
+
+    def choose_theme(self, mode: str) -> None:
+        theme.choose(mode)
+        self.recolor()  # od razu, zeby napisy nie zostaly na chwile w starych kolorach
+
+    def recolor(self) -> None:
+        """Tylko kolory: bez sprawdzania, bez wypelniania list od nowa."""
+        theme.recolor(self)
+        if self.pages.currentWidget() is self.details:  # inne ekrany wypelnia te liste od nowa przy otwarciu
+            for row, item in enumerate(self.shown()):
+                self.list.item(row).setForeground(QColor(state_color(item.level)))
+        self.switch.sync()
 
     def closeEvent(self, event) -> None:  # noqa: N802 — nazwa z Qt
         # Usuwania nie przerywamy: skrypt i tak je dokonczy, a okno pokaze wynik. Kontrole tylko czytaja.
@@ -466,6 +501,7 @@ def run() -> int:
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Arch Cleaner")
     app.setDesktopFileName(APP_ID)  # Wayland: ikona i grupowanie na pasku
+    theme.start()
     window = Window()
     window.show()
     code = app.exec()

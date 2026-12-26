@@ -24,6 +24,8 @@
     <file>icons/24/state_unknown.png</file>
     <file>icons/24/state_restart.png</file>
     <file>icons/24/state_info.png</file>
+    <file>icons/24/theme_light.png</file>
+    <file>icons/24/theme_dark.png</file>
     <file>icons/32/app.png</file>
     <file>icons/32/updates.png</file>
     <file>icons/32/free_space.png</file>
@@ -36,6 +38,8 @@
     <file>icons/32/state_unknown.png</file>
     <file>icons/32/state_restart.png</file>
     <file>icons/32/state_info.png</file>
+    <file>icons/32/theme_light.png</file>
+    <file>icons/32/theme_dark.png</file>
     <file>icons/40/app.png</file>
     <file>icons/40/updates.png</file>
     <file>icons/40/free_space.png</file>
@@ -53,6 +57,8 @@
     <file>icons/40/state_unknown.png</file>
     <file>icons/40/state_restart.png</file>
     <file>icons/40/state_info.png</file>
+    <file>icons/40/theme_light.png</file>
+    <file>icons/40/theme_dark.png</file>
     <file>icons/40/clean_orphans.png</file>
     <file>icons/40/clean_cache.png</file>
     <file>icons/40/clean_foreign.png</file>
@@ -73,6 +79,8 @@
     <file>icons/48/state_unknown.png</file>
     <file>icons/48/state_restart.png</file>
     <file>icons/48/state_info.png</file>
+    <file>icons/48/theme_light.png</file>
+    <file>icons/48/theme_dark.png</file>
     <file>icons/48/clean_orphans.png</file>
     <file>icons/48/clean_cache.png</file>
     <file>icons/48/clean_foreign.png</file>
@@ -93,6 +101,8 @@
     <file>icons/64/state_unknown.png</file>
     <file>icons/64/state_restart.png</file>
     <file>icons/64/state_info.png</file>
+    <file>icons/64/theme_light.png</file>
+    <file>icons/64/theme_dark.png</file>
     <file>icons/64/clean_orphans.png</file>
     <file>icons/64/clean_cache.png</file>
     <file>icons/64/clean_foreign.png</file>
@@ -113,6 +123,8 @@
     <file>icons/96/state_unknown.png</file>
     <file>icons/96/state_restart.png</file>
     <file>icons/96/state_info.png</file>
+    <file>icons/96/theme_light.png</file>
+    <file>icons/96/theme_dark.png</file>
     <file>icons/96/clean_orphans.png</file>
     <file>icons/96/clean_cache.png</file>
     <file>icons/96/clean_foreign.png</file>

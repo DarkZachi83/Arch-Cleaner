@@ -506,6 +506,11 @@
   "Nie ma nic do posprzątania!": "Nothing to clean up!",
   "Tyle zajmują zaznaczone pakiety według pacmana. Na dysku może wrócić inna ilość miejsca.": "This is the size of the selected packages according to pacman. The space you get back may differ.",
   "Dodatki po innych programach, których nic już nie wymaga. Możesz jednak używać ich sam, więc sprawdź, zanim coś usuniesz.": "Leftovers from other programs that nothing needs any more. You may still use them yourself, so check before you remove anything.",
-  "Rozmiar zaznaczonych: {}": "Size of selected: {}"
+  "Rozmiar zaznaczonych: {}": "Size of selected: {}",
+  "Wygląd programu": "Program appearance",
+  "Tryb jasny": "Light mode",
+  "Tryb ciemny": "Dark mode",
+  "Jasny": "Light",
+  "Ciemny": "Dark"
  }
 }

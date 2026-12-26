@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from . import checks, update
 from .i18n import plural, tr
 from .icons import IconManager, IconView
-from .theme import state_color
+from .theme import link, tint
 from .vial import MagicProgressIndicator
 
 STATE_ICONS = {checks.OK: "state_ok", checks.WARN: "state_attention", checks.ERROR: "state_error"}
@@ -46,6 +46,9 @@ class NewsTask(QRunnable):
         except Exception:  # noqa: BLE001 — brak komunikatow to informacja, nie awaria okna
             found = None
         self.signals.done.emit(found)
+
+
+CORNER = 90  # px przy prawej krawedzi tytulu: tam jest przelacznik motywu
 
 
 def big(text: str = "") -> QLabel:
@@ -98,13 +101,15 @@ class UpdateView(QWidget):
         layout = QVBoxLayout(self.plan_page)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
-        layout.addWidget(big(tr("Bezpieczna aktualizacja")))
+        title = big(tr("Bezpieczna aktualizacja"))
+        title.setContentsMargins(0, 0, CORNER, 0)
+        layout.addWidget(title)
         self.plan_text = words()
         layout.addWidget(self.plan_text)
         self.news_text = words()
         layout.addWidget(self.news_text)
-        self.news_link = QLabel(f'<a href="{update.NEWS_PAGE}" style="color: {state_color(checks.INFO)}">{tr("Otwórz komunikaty w przeglądarce")}</a>')
-        self.news_link.setOpenExternalLinks(True)
+        self.news_link = QLabel()
+        link(self.news_link, update.NEWS_PAGE, tr("Otwórz komunikaty w przeglądarce"))
         layout.addWidget(self.news_link)
         self.news_box = QCheckBox(tr("Przeczytałem komunikaty"))
         self.risk_box = QCheckBox(tr("Rozumiem, że bez punktu powrotu trudno będzie cofnąć tę aktualizację"))
@@ -113,7 +118,7 @@ class UpdateView(QWidget):
             layout.addWidget(box)
         layout.addStretch(1)
         self.plan_error = words()
-        self.plan_error.setStyleSheet(f"color: {state_color(checks.ERROR)}")
+        tint(self.plan_error, checks.ERROR)
         layout.addWidget(self.plan_error)
         row = QHBoxLayout()
         cancel = QPushButton(tr("Wróć"))
@@ -220,6 +225,7 @@ class UpdateView(QWidget):
         side = QVBoxLayout()
         side.setSpacing(8)
         self.work_title = big()
+        self.work_title.setContentsMargins(0, 0, CORNER, 0)
         self.work_text = words()
         side.addWidget(self.work_title)
         side.addWidget(self.work_text)
@@ -266,7 +272,7 @@ class UpdateView(QWidget):
         self.details.clear()
         self.toggle_details(False)
         self.work_title.setText(tr("Aktualizuję system"))
-        self.work_title.setStyleSheet("")
+        tint(self.work_title, None)
         self.result_icon.hide()
         self.reboot_button.hide()
         self.done_button.hide()
@@ -317,7 +323,7 @@ class UpdateView(QWidget):
         self.result_icon.set_icon(self.icons.icon(name))
         self.result_icon.show()
         self.work_title.setText(title)
-        self.work_title.setStyleSheet(f"color: {state_color(level)}")
+        tint(self.work_title, level)
         self.work_text.setText(text)
         self.calm.hide()
         for label in self.steps.values():

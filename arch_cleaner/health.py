@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from . import checks, simple
 from .i18n import tr
 from .icons import IconManager, IconView
-from .theme import state_color
+from .theme import tint
 from .usage import DiskList
 
 # px, przed skalowaniem ekranu
@@ -233,7 +233,7 @@ class CategoryView(QWidget):
         self.summary.setText(item.summary)
         self.state_icon.set_icon(self.icons.icon(state.icon))
         self.state.setText(state.label)
-        self.state.setStyleSheet(f"color: {state_color(item.level)}")
+        tint(self.state, item.level)
         when = time.strftime("%d.%m.%Y %H:%M", time.localtime(item.checked_at))
         disks, details = simple.disk_usage(item) if self.bars and item.key == "disk" else ([], item.details)
         explained = simple.explain(item.key)
