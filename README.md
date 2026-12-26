@@ -45,6 +45,8 @@ A simple window in plain language: is everything all right with my computer, and
 app menu or with `arch-cleaner gui`. **Update safely** shows the plan and any new Arch news, asks for your
 consent and password, makes a backup and a restore point, and then installs. AUR, Flatpak and `.pacnew` files are in the terminal version.
 
+- Before the start, the root guardian reminds you that administrator privileges are needed. He is only a picture: the password
+  is always asked for by the system, in its own window.
 - The update runs as a system service: closing the window does not interrupt it, and reopening it shows the progress.
 - The progress covers the whole update and moves only when something is really finished: a step, a download or a package.
   It never goes back, and bubbles show that work is going on.
@@ -223,6 +225,8 @@ Proste okno zwykłym językiem: czy z moim komputerem wszystko w porządku i co 
 albo poleceniem `arch-cleaner gui`. **Zaktualizuj bezpiecznie** pokazuje plan i nowe komunikaty Archa, prosi o zgodę
 i hasło, robi kopię i punkt powrotu, a potem instaluje. AUR, Flatpak i pliki `.pacnew` są w wersji terminalowej.
 
+- Przed startem strażnik uprawnień przypomina, że potrzebne są uprawnienia administratora. To tylko obrazek: o hasło
+  zawsze pyta system, we własnym oknie.
 - Aktualizacja działa jako usługa systemowa: zamknięcie okna jej nie przerywa, a po ponownym otwarciu widać postęp.
 - Postęp obejmuje całą aktualizację i rośnie tylko, gdy coś naprawdę się skończyło: krok, pobieranie albo pakiet.
   Nigdy się nie cofa, a bąbelki pokazują, że praca trwa.

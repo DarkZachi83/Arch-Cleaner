@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import checks, update
+from .health import BlockArea, MascotView
 from .i18n import plural, tr
 from .icons import IconManager, IconView
 from .theme import link, tint
@@ -48,6 +49,8 @@ class NewsTask(QRunnable):
         self.signals.done.emit(found)
 
 
+HEAD_ICON = 48  # px, przed skalowaniem ekranu
+GUARDIAN_MIN, GUARDIAN_MAX = 100, 300  # ponizej minimum straznik ustepuje miejsca tekstowi
 CORNER = 90  # px przy prawej krawedzi tytulu: tam jest przelacznik motywu
 
 
@@ -103,20 +106,41 @@ class UpdateView(QWidget):
         layout.setSpacing(12)
         title = big(tr("Bezpieczna aktualizacja"))
         title.setContentsMargins(0, 0, CORNER, 0)
-        layout.addWidget(title)
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        top.addWidget(IconView(self.icons.icon("updates"), HEAD_ICON))
+        top.addWidget(title, 1)
+        layout.addLayout(top)
+        # W ciasnym oknie komunikaty sie przewijaja; zgody i przyciski zostaja zawsze widoczne.
+        body = QWidget()
+        messages = QVBoxLayout(body)
+        messages.setContentsMargins(0, 0, 0, 0)
+        messages.setSpacing(12)
         self.plan_text = words()
-        layout.addWidget(self.plan_text)
+        messages.addWidget(self.plan_text)
         self.news_text = words()
-        layout.addWidget(self.news_text)
+        messages.addWidget(self.news_text)
         self.news_link = QLabel()
         link(self.news_link, update.NEWS_PAGE, tr("Otwórz komunikaty w przeglądarce"))
-        layout.addWidget(self.news_link)
+        messages.addWidget(self.news_link)
+        self.messages = BlockArea()
+        self.messages.setWidget(body)
+        layout.addWidget(self.messages)
         self.news_box = QCheckBox(tr("Przeczytałem komunikaty"))
-        self.risk_box = QCheckBox(tr("Rozumiem, że bez punktu powrotu trudno będzie cofnąć tę aktualizację"))
+        self.risk_box = QCheckBox(tr("Rozumiem, że bez punktu powrotu\ntrudno będzie cofnąć tę aktualizację"))
         for box in (self.news_box, self.risk_box):
             box.toggled.connect(self.sync_start)
             layout.addWidget(box)
-        layout.addStretch(1)
+        # Ten sam straznik co w "Punktach powrotu". To tylko obrazek: o haslo pyta zawsze system, w swoim oknie.
+        self.guardian = MascotView(self.icons, GUARDIAN_MIN, GUARDIAN_MAX)
+        self.guardian.show_state("root_guardian")
+        layout.addWidget(self.guardian, 1)
+        self.guardian_text = words(tr("Wymagane uprawnienia administratora"))
+        self.guardian_text.setAlignment(Qt.AlignCenter)
+        font = self.guardian_text.font()
+        font.setBold(True)
+        self.guardian_text.setFont(font)
+        layout.addWidget(self.guardian_text)
         self.plan_error = words()
         tint(self.plan_error, checks.ERROR)
         layout.addWidget(self.plan_error)
@@ -168,6 +192,7 @@ class UpdateView(QWidget):
         self.sync_start()
 
     def sync_start(self) -> None:
+        self.messages.updateGeometry()  # tresc mogla sie wydluzyc
         self.start_button.setEnabled(self.news_ready and not self.plan.error and self.process is None
                                      and (self.news_box.isChecked() or self.news_box.isHidden())
                                      and (self.risk_box.isChecked() or self.plan.snapshot))

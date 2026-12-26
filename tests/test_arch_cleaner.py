@@ -1698,6 +1698,51 @@ class GuiTest(Temp):
             self.app.processEvents()
         return view
 
+    def test_plan_guardian(self):
+        """Straznik na ekranie przed aktualizacja: niczego nie uruchamia i nie wchodzi na ekran postepu."""
+        self.window.show()
+        self.window.resize(720, 570)
+        with mock.patch.object(update.config, "snapshot_tool", lambda *a: "timeshift-btrfs"):
+            view = self.open_plan()
+        for _ in range(5):
+            self.app.processEvents()
+        self.assertGreater(view.guardian.side(), 200)
+        self.assertTrue(view.guardian_text.isVisible() and view.start_button.isEnabled())
+        self.assertEqual((view.guardian.name, view.guardian.focusPolicy()), (self.window.restorer.guardian.name, gui.Qt.NoFocus))
+        self.assertEqual(view.findChildren(QLineEdit), [])
+        QTest.mouseClick(view.guardian, gui.Qt.LeftButton)
+        self.with_theme()
+        for mode in (theme.DARK, theme.LIGHT):
+            self.window.switch.buttons[mode].click()
+        self.assertIsNone(view.process)
+        self.assertFalse(view.working)
+        view.guardian.icons = icons.IconManager(self.root)  # bez grafiki
+        self.assertFalse(self.window.grab().isNull())
+        self.running = True
+        self.put("progress.jsonl", '{"event":"stage","name":"backup"}\n')
+        view.watch()
+        self.app.processEvents()
+        self.assertTrue(view.vial.isVisible() and not view.guardian.isVisible() and not view.guardian_text.isVisible())
+        view.timer.stop()
+
+    def test_plan_cuts_no_warning(self):
+        """Najciasniejsze okno i komplet ostrzezen: nic nie jest uciete, a zgody i przyciski widac."""
+        self.window.show()
+        self.window.resize(520, 420)
+        self.news = [(f"2026-12-2{n}", "Dlugi komunikat o recznym kroku przed aktualizacja " * 2) for n in range(4)]
+        with mock.patch.object(update.config, "snapshot_tool", lambda *a: "none"):
+            view = self.open_plan()
+        view.plan_error.setText("Laptop działa na baterii. Podłącz zasilacz i spróbuj ponownie.")
+        for _ in range(5):
+            self.app.processEvents()
+        for label in (view.plan_text, view.news_text, view.plan_error, view.guardian_text):
+            self.assertGreaterEqual(label.height(), label.heightForWidth(label.width()), label.text())
+        self.assertGreater(view.messages.verticalScrollBar().maximum(), 0)
+        self.assertEqual(view.guardian.side(), 0)
+        for part in (view.news_box, view.risk_box, view.start_button):
+            self.assertTrue(part.isVisible() and self.window.rect().contains(QRect(part.mapTo(self.window, QPoint(0, 0)), part.size())))
+            self.assertGreaterEqual(part.width(), part.minimumSizeHint().width())
+
     def test_consent_is_needed(self):
         self.news = [("2026-12-21", "Reczny krok")]
         with mock.patch.object(update.config, "snapshot_tool", lambda *a: "none"):  # niezaleznie od tego komputera
