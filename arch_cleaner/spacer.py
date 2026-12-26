@@ -5,28 +5,26 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QProcess, QRectF, QRunnable, QSize, Qt, QThreadPool, Signal
-from PySide6.QtGui import QColor, QPainter, QPalette, QPen
+from PySide6.QtCore import QObject, QProcess, QRunnable, Qt, QThreadPool, Signal
+from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
-    QAbstractItemView, QFrame, QHBoxLayout, QHeaderView, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
-    QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from . import checks, simple, space, state
 from .health import MascotView
 from .i18n import plural, tr
 from .icons import IconManager, IconView
-from .theme import FREE, contrast, tint
+from .table import ChoiceTable
+from .theme import tint
 from .updater import big, words
 from .usage import DiskSummary
 from .vial import MagicProgressIndicator
 
 HEAD_ICON, SECTION_ICON, STATE_ICON = 48, 40, 24  # px, przed skalowaniem ekranu
-BOX = 16       # kratka wyboru w tabeli
 HELPER = 88   # Archibald obok dysku, gdy na dole jest tabela
 WIDE = 600     # wezsze okno oddaje jego miejsce liczbom
-CHOICE, NAME, SIZE, ABOUT = range(4)
-ID = Qt.UserRole
+SIZE, ABOUT = 2, 3  # kolumny tabeli
 GAP = "\u2002\u2002"  # odstep miedzy rozmiarem przy prawej krawedzi a opisem
 IN_MESSAGE = 12  # tyle pozycji miesci sie w pytaniu; reszta trafia do rozwijanych szczegolow
 
@@ -54,118 +52,27 @@ def fresh_items() -> list[checks.Item]:
     return [check(Path("/")) for check in (checks.orphans, checks.cache, checks.disk)]
 
 
-class CheckDelegate(QStyledItemDelegate):
-    """Kratka wyboru rysowana samodzielnie: w ciemnym motywie styl systemu bywa prawie niewidoczny."""
-
-    def initStyleOption(self, option, index) -> None:  # noqa: N802 — nazwa z Qt
-        super().initStyleOption(option, index)
-        option.features &= ~QStyleOptionViewItem.HasCheckIndicator  # tylko rysowanie; stan zostaje w modelu
-
-    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
-        super().paint(painter, option, index)
-        if not index.flags() & Qt.ItemIsUserCheckable:
-            return
-        colors, chosen = option.palette, bool(option.state & QStyle.State_Selected)
-        area = QRectF(option.rect.left() + 5, option.rect.center().y() - BOX // 2, BOX, BOX)  # pelne piksele: ostra linia
-        marked = index.data(Qt.CheckStateRole) in (Qt.Checked, Qt.Checked.value)
-        painter.save()
-        painter.setRenderHint(QPainter.Antialiasing)
-        behind = colors.color(QPalette.Highlight if chosen else QPalette.Base)
-        edge = max((colors.color(role) for role in (QPalette.Text, QPalette.Base, QPalette.HighlightedText)), key=lambda c: contrast(c, behind))
-        painter.setPen(QPen(edge, 2))
-        painter.setBrush(QColor(FREE) if marked else colors.color(QPalette.Base))
-        painter.drawRoundedRect(area, 3, 3)
-        if marked:
-            painter.setPen(QPen(QColor("white"), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            painter.setBrush(Qt.NoBrush)
-            painter.drawPolyline([area.topLeft() + QPointF(BOX * x, BOX * y) for x, y in ((0.24, 0.53), (0.43, 0.71), (0.77, 0.31))])
-        painter.restore()
-
-    def editorEvent(self, event, model, option, index) -> bool:  # noqa: N802 — nazwa z Qt
-        """Klikniecie w dowolne miejsce komorki zmienia wybor, tylko gdy model na to pozwala."""
-        if event.type() != QEvent.MouseButtonRelease or event.button() != Qt.LeftButton \
-                or not index.flags() & Qt.ItemIsUserCheckable or not option.rect.contains(event.position().toPoint()):
-            return False
-        marked = index.data(Qt.CheckStateRole) in (Qt.Checked, Qt.Checked.value)
-        return model.setData(index, Qt.Unchecked if marked else Qt.Checked, Qt.CheckStateRole)
-
-
-class PackageTable(QTableWidget):
-    """Pakiety do wyboru. Zaznaczenie nalezy do nazwy pakietu, a nie do numeru wiersza."""
+class PackageTable(ChoiceTable):
+    """Pakiety do wyboru; wazne maja tarcze zamiast kratki."""
 
     def __init__(self, icons: IconManager) -> None:
-        super().__init__(0, 4)
-        self.icons = icons
-        self.setHorizontalHeaderLabels([tr("Wybór"), tr("Pakiet"), tr("Rozmiar"), GAP + tr("Opis / status")])
-        head = self.horizontalHeader()
-        for column in (CHOICE, NAME, SIZE):
-            head.setSectionResizeMode(column, QHeaderView.ResizeToContents)
-        head.setSectionResizeMode(ABOUT, QHeaderView.Stretch)
-        head.setMinimumSectionSize(60)
-        head.setHighlightSections(False)
-        for column in (CHOICE, NAME, ABOUT):
-            self.horizontalHeaderItem(column).setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        super().__init__(icons, [tr("Wybór"), tr("Pakiet"), tr("Rozmiar"), GAP + tr("Opis / status")], ABOUT)
         self.horizontalHeaderItem(SIZE).setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.verticalHeader().hide()
-        self.verticalHeader().setDefaultSectionSize(max(30, self.fontMetrics().height() + 12))
-        self.setShowGrid(False)
-        self.setAlternatingRowColors(True)
-        self.setWordWrap(False)
-        self.setTabKeyNavigation(False)  # Tab przechodzi do przyciskow
-        self.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.setMinimumHeight(self.sizeHint().height())
-        self.setItemDelegateForColumn(CHOICE, CheckDelegate(self))
-
-    def sizeHint(self) -> QSize:  # noqa: N802 — nazwa z Qt
-        """Kilka wierszy wystarczy; reszte miejsca daje uklad, a dluga liste sie przewija."""
-        return QSize(300, 4 * self.verticalHeader().defaultSectionSize())
 
     def fill(self, programs: list[space.Program]) -> None:
         self.blockSignals(True)
-        self.setRowCount(0)
-        self.setRowCount(len(programs))
+        self.start(len(programs))
+        kept = tr("Chroniony — pozostaje")
         for row, p in enumerate(programs):
-            kept = tr("Chroniony — pozostaje")
             about = "  •  ".join(filter(None, [kept, p.about])) if p.important else p.about
-            choice, *rest = cells = [QTableWidgetItem(t) for t in ("", p.name, p.size, GAP + about)]
-            for cell in cells:
-                cell.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-                cell.setToolTip("\n".join(filter(None, [p.name, about])))
-                cell.setData(ID, p.name)
+            choice, name, size, text = self.put(row, p.name, [p.name, p.size, GAP + about], "\n".join(filter(None, [p.name, about])),
+                                                f"{p.name}: {kept}" if p.important else p.name, not p.important)
+            name.setFont(self.bold())
+            size.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             if p.important:
                 choice.setIcon(self.icons.icon("state_ok"))
-                choice.setData(Qt.AccessibleTextRole, f"{p.name}: {kept}")
-            else:
-                choice.setFlags(choice.flags() | Qt.ItemIsUserCheckable)
-                choice.setCheckState(Qt.Unchecked)  # decyzja zawsze nalezy do czlowieka
-                choice.setData(Qt.AccessibleTextRole, p.name)
-            rest[0].setFont(self.bold())
-            if p.important:
-                rest[2].setFont(self.bold())
-            rest[1].setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            for column, cell in enumerate(cells):
-                self.setItem(row, column, cell)
+                text.setFont(self.bold())
         self.blockSignals(False)
-
-    def bold(self):
-        font = self.font()
-        font.setBold(True)
-        return font
-
-    def marked(self) -> set[str]:
-        cells = [self.item(row, CHOICE) for row in range(self.rowCount())]
-        return {c.data(ID) for c in cells if c.flags() & Qt.ItemIsUserCheckable and c.checkState() == Qt.Checked}
-
-    def keyPressEvent(self, event) -> None:  # noqa: N802 — nazwa z Qt
-        """Spacja zaznacza pakiet z biezacego wiersza, niezaleznie od kolumny."""
-        cell = self.item(self.currentRow(), CHOICE)
-        if event.key() == Qt.Key_Space and cell is not None:
-            if cell.flags() & Qt.ItemIsUserCheckable:
-                cell.setCheckState(Qt.Unchecked if cell.checkState() == Qt.Checked else Qt.Checked)
-            return
-        super().keyPressEvent(event)
 
 
 class SpaceView(QWidget):

@@ -27,6 +27,8 @@ class Point:
     archive: str
     title: str       # data dla czlowieka
     note: str        # dlaczego mozna albo nie mozna usunac
+    icon: str
+    protected: bool  # klodka zamiast kratki
     free: bool       # wolno zaznaczyc
     marked: bool     # zaznaczony na starcie, tak jak w terminalu
 
@@ -41,20 +43,23 @@ def when(name: str, archive: str, text: str) -> str:
 
 
 def points(data: dict) -> list[Point]:
-    """Od najnowszych. Role ustala skrypt; okno ich nie zmienia."""
-    notes = {
-        "candidate": tr("stary"),
-        "kept": tr("jeden z najnowszych"),
-        "newest": tr("chroniony: najnowszy"),
-        "baseline": tr("chroniony: bazowy"),
-        "incomplete": tr("zablokowany: brak lub uszkodzona kopia plików startowych"),
-        "other": tr("nie z tego programu, zostaje"),
+    """Od najnowszych. Role ustala skrypt; okno ich nie zmienia. Nieznanej roli nie da sie zaznaczyc."""
+    blocked = bool(data["blocked"])
+    looks = {
+        "candidate": (tr("Stary") if blocked else tr("Stary — można usunąć"), "snapshot_old"),
+        "kept": (tr("Jeden z najnowszych"), "snapshot_recent"),
+        "newest": (tr("Chroniony — najnowszy"), "snapshot_protected"),
+        "baseline": (tr("Chroniony — bazowy"), "snapshot_protected"),
+        "incomplete": (tr("Zablokowany: brak lub uszkodzona kopia plików startowych"), "state_attention"),
+        "other": (tr("Nie z tego programu, zostaje"), "state_info"),
     }
     found = []
     for s in reversed(data["snapshots"]):
-        free = s["role"] in ("candidate", "kept") and not data["blocked"]
-        found.append(Point(s["name"], s["archive"], when(s["name"], s["archive"], s["text"]), notes[s["role"]],
-                           free, free and s["role"] == "candidate"))
+        role = s["role"]
+        free = role in ("candidate", "kept") and not blocked
+        note, icon = looks.get(role, (tr("Nieznany stan, zostaje"), "state_unknown"))
+        found.append(Point(s["name"], s["archive"], when(s["name"], s["archive"], s["text"]), note, icon,
+                           role in ("newest", "baseline"), free, free and role == "candidate"))
     return found
 
 

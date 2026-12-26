@@ -8,6 +8,8 @@
   `clean_*` icons at 40–128 px, `state_info` at 16–512 px and two mascots / ikony i dwie maskotki
 - `source/theme_sheet.png` – light and dark mode medallions, used as `theme_light` and `theme_dark` at 24–96 px /
   medaliony trybu jasnego i ciemnego
+- `source/snapshot_icons_sheet.png`, `root_guardian.png` – the "Restore points" set / zestaw „Punkty powrotu”;
+  `snapshot_*` icons at 24–64 px and the guardian / ikony i strażnik
 - `../arch_cleaner/assets/mascot/archibald.png` – the mascot scaled to 512 px / maskotka pomniejszona do 512 px
 
 To replace or add an icon, save it under the same name in every size folder (16–512 px, RGBA). State icons: `state_ok`, `state_updates`, `state_attention`, `state_error`, `state_unknown`,

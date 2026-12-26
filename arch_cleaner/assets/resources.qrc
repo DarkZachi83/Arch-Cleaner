@@ -24,6 +24,9 @@
     <file>icons/24/state_unknown.png</file>
     <file>icons/24/state_restart.png</file>
     <file>icons/24/state_info.png</file>
+    <file>icons/24/snapshot_protected.png</file>
+    <file>icons/24/snapshot_recent.png</file>
+    <file>icons/24/snapshot_old.png</file>
     <file>icons/24/theme_light.png</file>
     <file>icons/24/theme_dark.png</file>
     <file>icons/32/app.png</file>
@@ -38,6 +41,9 @@
     <file>icons/32/state_unknown.png</file>
     <file>icons/32/state_restart.png</file>
     <file>icons/32/state_info.png</file>
+    <file>icons/32/snapshot_protected.png</file>
+    <file>icons/32/snapshot_recent.png</file>
+    <file>icons/32/snapshot_old.png</file>
     <file>icons/32/theme_light.png</file>
     <file>icons/32/theme_dark.png</file>
     <file>icons/40/app.png</file>
@@ -57,6 +63,9 @@
     <file>icons/40/state_unknown.png</file>
     <file>icons/40/state_restart.png</file>
     <file>icons/40/state_info.png</file>
+    <file>icons/40/snapshot_protected.png</file>
+    <file>icons/40/snapshot_recent.png</file>
+    <file>icons/40/snapshot_old.png</file>
     <file>icons/40/theme_light.png</file>
     <file>icons/40/theme_dark.png</file>
     <file>icons/40/clean_orphans.png</file>
@@ -79,6 +88,9 @@
     <file>icons/48/state_unknown.png</file>
     <file>icons/48/state_restart.png</file>
     <file>icons/48/state_info.png</file>
+    <file>icons/48/snapshot_protected.png</file>
+    <file>icons/48/snapshot_recent.png</file>
+    <file>icons/48/snapshot_old.png</file>
     <file>icons/48/theme_light.png</file>
     <file>icons/48/theme_dark.png</file>
     <file>icons/48/clean_orphans.png</file>
@@ -101,6 +113,9 @@
     <file>icons/64/state_unknown.png</file>
     <file>icons/64/state_restart.png</file>
     <file>icons/64/state_info.png</file>
+    <file>icons/64/snapshot_protected.png</file>
+    <file>icons/64/snapshot_recent.png</file>
+    <file>icons/64/snapshot_old.png</file>
     <file>icons/64/theme_light.png</file>
     <file>icons/64/theme_dark.png</file>
     <file>icons/64/clean_orphans.png</file>
@@ -179,5 +194,6 @@
     <file>mascot/health_unknown.png</file>
     <file>mascot/clean_work.png</file>
     <file>mascot/clean_rest.png</file>
+    <file>mascot/root_guardian.png</file>
   </qresource>
 </RCC>

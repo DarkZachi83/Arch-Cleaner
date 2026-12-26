@@ -617,7 +617,7 @@ class LanguageTest(Temp):
     FILES = [Path(__file__).resolve().parent.parent / p for p in (
         "arch_cleaner/checks.py", "arch_cleaner/state.py", "arch_cleaner/app.py", "arch_cleaner/__main__.py",
         "arch_cleaner/simple.py", "arch_cleaner/gui.py", "arch_cleaner/update.py", "arch_cleaner/updater.py",
-        "arch_cleaner/restore.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/usage.py", "arch_cleaner/switch.py", "arch_cleaner/theme.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
+        "arch_cleaner/restore.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/usage.py", "arch_cleaner/switch.py", "arch_cleaner/table.py", "arch_cleaner/theme.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
 
     def setUp(self):
         super().setUp()
@@ -791,6 +791,7 @@ try:
     from PySide6.QtCore import QPoint, QRect, QSize  # noqa
     from PySide6.QtGui import QColor, QImage, QPalette
     from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLineEdit
 except ImportError:
     gui = None
 
@@ -1015,7 +1016,7 @@ class GuiTest(Temp):
                 self.assertEqual((image.width(), image.height(), image.hasAlphaChannel()), (size, size, True), (name, size))
         for level in (OK, INFO, WARN, ERROR, UNKNOWN):
             self.assertFalse(self.window.icons.mascot(200, 1.0, simple.health_state(Item("dkms", "", level, "")).mascot).isNull())
-        for name in ("clean_work", "clean_rest"):
+        for name in ("clean_work", "clean_rest", "root_guardian"):
             self.assertFalse(self.window.icons.mascot(200, 1.0, name).isNull())
 
     def open_space(self, found=None):
@@ -1370,10 +1371,99 @@ class GuiTest(Temp):
         self.assertEqual([p.free for p in view.points], [False, False, True, True, False])
         self.assertEqual([p.name[8:10] for p in view.chosen()], ["02"])
         self.assertEqual(view.main_button.text(), "Usuń zaznaczone (1)")
-        self.assertIn("02.05.2026  10:00", view.list.item(3).text())
+        self.assertIn("02.05.2026  10:00", view.table.item(3, 1).text())
         self.assertEqual(restore.delete_command(view.chosen())[-2:], ["--window-delete", "2026-05-02_10-00-09+boot-2026-05-02_10-00-00.tar.gz"])
-        view.list.item(3).setCheckState(gui.Qt.Unchecked)
+        view.table.item(3, 0).setCheckState(gui.Qt.Unchecked)
         self.assertFalse(view.main_button.isEnabled())
+
+    def mock_points(self, blocked="", extra=()):
+        """Dane z makiety: 2 najnowsze, 3 zostajace, 2 stare i bazowy, od najstarszego jak w skrypcie."""
+        rows = [("2026-03-08_20-48", "baseline"), ("2026-12-23_21-16", "candidate"), ("2026-12-24_10-36", "candidate"), ("2026-12-24_12-46", "kept"),
+                ("2026-12-24_13-09", "kept"), ("2026-12-25_19-22", "kept"), ("2026-12-25_19-42", "newest"), ("2026-12-26_10-53", "newest"), *extra]
+        return {"keep": 5, "tool": "timeshift-btrfs", "blocked": blocked, "stray": [], "snapshots": [
+            {"name": f"{d}-09", "text": "O", "role": role, "archive": f"boot-{d}-00.tar.gz", "archive_bytes": 1} for d, role in rows]}
+
+    def test_restore_first_screen(self):
+        self.window.show()
+        self.window.resize(720, 570)
+        with mock.patch.object(restore, "SCRIPT", __file__):
+            self.window.open_card(next(c for c in simple.cards(self.window.items) if c.icon == "restore_points"))
+        view = self.window.restorer
+        self.app.processEvents()
+        self.assertTrue(view.guardian.isVisible() and view.guardian_text.isVisible() and view.guardian.side() >= 200)
+        self.assertFalse(view.table.isVisible() or view.vial.isVisible())
+        self.assertIsNone(view.process)  # nic nie rusza samo
+        self.assertEqual((view.findChildren(QLineEdit), view.guardian.focusPolicy()), ([], gui.Qt.NoFocus))
+        QTest.mouseClick(view.guardian, gui.Qt.LeftButton)
+        self.assertIsNone(view.process)
+        with mock.patch.object(restore, "read_command", lambda: ["sh", "-c", "sleep 0.3; exit 126"]):
+            view.main_button.click()
+            self.app.processEvents()
+            self.assertTrue(view.vial.isVisible() and not view.guardian.isVisible() and not view.guardian_text.isVisible())
+            self.wait_restore()
+        self.assertTrue(view.guardian.isVisible() and not view.table.isVisible())  # anulowanie to nie pusta lista
+        self.assertNotIn("Nie ma jeszcze", view.intro.text())
+        self.window.resize(520, 420)
+        self.app.processEvents()
+        self.assertLess(view.guardian.side(), 200)
+        view.tell("dlugi komunikat " * 40)
+        self.app.processEvents()
+        self.assertEqual(view.guardian.side(), 0)  # za ciasno: zostaje tekst
+        self.assertTrue(view.guardian_text.isVisible())
+
+    def test_restore_table(self):
+        view, _ = self.open_restore(self.mock_points())
+        table, lock = view.table, "Chroniony — "
+        self.assertEqual([table.item(r, 2).text() for r in range(8)], [lock + "najnowszy"] * 2 + ["Jeden z najnowszych"] * 3
+                         + ["Stary — można usunąć"] * 2 + [lock + "bazowy"])
+        self.assertEqual([p.icon.removeprefix("snapshot_") for p in view.points], ["protected"] * 2 + ["recent"] * 3 + ["old"] * 2 + ["protected"])
+        self.assertEqual([table.item(r, 0).icon().isNull() for r in range(8)], [False, False, True, True, True, True, True, False])
+        self.assertEqual([table.item(r, 2).icon().isNull() for r in range(8)], [True, True, False, False, False, False, False, True])
+        self.assertEqual((view.main_button.text(), [p.title for p in view.chosen()]), ("Usuń zaznaczone (2)", ["24.12.2026  10:36", "23.12.2026  21:16"]))
+        self.window.show()
+        self.app.processEvents()
+        for row in (0, 2, 7):  # chronione nie reaguja na mysz ani spacje, zostajacy tak
+            table.setCurrentCell(row, 1)
+            QTest.keyClick(table, gui.Qt.Key_Space)
+        QTest.mouseClick(table.viewport(), gui.Qt.LeftButton, pos=table.visualItemRect(table.item(1, 0)).center())
+        self.assertEqual(view.main_button.text(), "Usuń zaznaczone (3)")
+        table.sortItems(1)  # zmiana kolejnosci nie przenosi zaznaczen
+        self.assertEqual([p.title[:10] for p in view.chosen()], ["25.12.2026", "24.12.2026", "23.12.2026"])
+        for row in range(8):  # widok wymuszony na sile
+            table.item(row, 0).setFlags(table.item(row, 0).flags() | gui.Qt.ItemIsUserCheckable)
+            table.item(row, 0).setCheckState(gui.Qt.Checked)
+        self.assertEqual({p.icon for p in view.chosen()}, {"snapshot_recent", "snapshot_old"})
+        self.assertFalse(any("20-48" in part for part in restore.delete_command(view.chosen())))
+
+    def test_restore_theme_keeps_choice(self):
+        self.with_theme()
+        view, _ = self.open_restore(self.mock_points())
+        view.table.item(3, 0).setCheckState(gui.Qt.Checked)
+        before = view.chosen()
+        with mock.patch.object(view, "run") as run, mock.patch.object(view.table, "fill") as fill:
+            for mode in (theme.DARK, theme.LIGHT):
+                self.window.switch.buttons[mode].click()
+                self.app.processEvents()
+                self.assertEqual((view.chosen(), len(before)), (before, 3))
+            run.assert_not_called()
+            fill.assert_not_called()
+
+    def test_restore_strange_answers(self):
+        view, _ = self.open_restore(self.mock_points(extra=[("2026-12-26_11-00", "nowa-rola"), ("2026-12-26_12-00", "incomplete"), ("2026-12-26_13-00", "other")]))
+        self.assertEqual([(p.icon, p.free) for p in view.points[:3]], [("state_info", False), ("state_attention", False), ("state_unknown", False)])
+        self.assertEqual(len(view.chosen()), 2)
+        view.show_data(self.mock_points(blocked="powod"))
+        view.sync()
+        self.assertEqual((view.chosen(), view.points[5].note, view.main_button.isEnabled()), ([], "Stary", False))
+        view.show_data({**self.mock_points(), "snapshots": []})
+        view.sync()
+        self.assertTrue(view.table.isHidden() and view.guardian.isHidden())
+        self.assertIn("Nie ma jeszcze", view.intro.text())
+        view.icons = view.table.icons = view.guardian.icons = icons.IconManager(self.root)  # bez grafik
+        view.show_data(self.mock_points())
+        view.sync()
+        self.assertEqual(len(view.chosen()), 2)
+        self.assertFalse(self.window.grab().isNull())
 
     def test_restore_needs_agreement(self):
         view, _ = self.open_restore()
@@ -1406,6 +1496,7 @@ class GuiTest(Temp):
                 self.wait_restore()
             self.assertIn(text, view.result.text())
             self.assertIs(view.loaded, loaded)
+            self.assertIs("uwierzytelnienia" in view.intro.text(), not loaded)  # opis pasuje do ekranu
 
     def test_blocked_list_has_nothing_to_mark(self):
         view, data = self.open_restore()

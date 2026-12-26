@@ -4,23 +4,47 @@ from __future__ import annotations
 
 import json
 
-from PySide6.QtCore import QProcess, Qt, Signal
-from PySide6.QtWidgets import (
-    QHBoxLayout, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout, QWidget,
-)
+from PySide6.QtCore import QProcess, QSize, Qt, Signal
+from PySide6.QtWidgets import QHBoxLayout, QHeaderView, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
 from . import checks, restore, state
+from .health import MascotView
 from .i18n import plural, tr
 from .icons import IconManager, IconView
+from .table import ChoiceTable
 from .theme import tint
-from .updater import big, words
+from .updater import CORNER, big, words
 from .vial import MagicProgressIndicator
 
+HEAD_ICON, STATE_ICON, ROW = 48, 24, 36  # px, przed skalowaniem ekranu
+GUARDIAN_MIN, GUARDIAN_MAX = 130, 300    # ponizej minimum straznik ustepuje miejsca tekstowi
+DATE = 1  # kolumna
 IN_MESSAGE = 12  # tyle pozycji miesci sie w pytaniu; reszta trafia do rozwijanych szczegolow
 
 
 def count(number: int) -> str:
     return plural(number, "punkt powrotu", "punkty powrotu", "punktów powrotu")
+
+
+class PointTable(ChoiceTable):
+    """Punkty powrotu; chronione maja klodke zamiast kratki."""
+
+    def __init__(self, icons: IconManager) -> None:
+        super().__init__(icons, [tr("Wybór"), tr("Data utworzenia"), tr("Stan punktu powrotu")], 2, ROW)
+        self.setIconSize(QSize(STATE_ICON, STATE_ICON))
+        self.horizontalHeader().setSectionResizeMode(DATE, QHeaderView.Fixed)
+
+    def fill(self, points: list[restore.Point]) -> None:
+        self.blockSignals(True)
+        self.start(len(points))
+        for row, p in enumerate(points):
+            text = f"{p.title}: {p.note}"
+            choice, _date, note = self.put(row, p.name, [p.title, p.note], text, text, p.free, p.marked)
+            (choice if p.protected else note).setIcon(self.icons.icon(p.icon))
+            if p.protected:
+                note.setFont(self.bold())
+        self.setColumnWidth(DATE, max(self.sizeHintForColumn(DATE), self.horizontalHeader().sectionSizeHint(DATE)) + 40)
+        self.blockSignals(False)
 
 
 class RestoreView(QWidget):
@@ -34,10 +58,17 @@ class RestoreView(QWidget):
         self.removal: restore.Removal | None = None  # None = trwa samo czytanie
         self.points: list[restore.Point] = []
         self.loaded = False
+        self.first_text = ""  # opis przed odczytem listy
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 16)
         layout.setSpacing(12)
-        layout.addWidget(big(tr("Punkty powrotu")))
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        title = big(tr("Punkty powrotu"))
+        title.setContentsMargins(0, 0, CORNER, 0)
+        top.addWidget(IconView(icons.icon("restore_points"), HEAD_ICON))
+        top.addWidget(title, 1)
+        layout.addLayout(top)
         self.intro = words()
         layout.addWidget(self.intro)
         line = QHBoxLayout()
@@ -47,16 +78,28 @@ class RestoreView(QWidget):
         line.addWidget(self.result_icon, 0, Qt.AlignTop)
         line.addWidget(self.result, 1)
         layout.addLayout(line)
-        self.list = QListWidget()
-        self.list.setAccessibleName(tr("Punkty powrotu"))
-        self.list.itemChanged.connect(self.sync)
-        layout.addWidget(self.list, 1)
+        self.table = PointTable(icons)
+        self.table.setAccessibleName(tr("Punkty powrotu"))
+        self.table.itemChanged.connect(self.sync)
+        layout.addWidget(self.table, 1)
+        # Straznik to tylko obrazek: o haslo pyta zawsze system, w swoim oknie.
+        self.guardian = MascotView(icons, GUARDIAN_MIN, GUARDIAN_MAX)
+        self.guardian.show_state("root_guardian")
+        layout.addWidget(self.guardian, 1)
+        self.guardian_text = words(tr("Wymagane uwierzytelnienie"))
+        self.guardian_text.setAlignment(Qt.AlignCenter)
+        font = self.guardian_text.font()
+        font.setBold(True)
+        self.guardian_text.setFont(font)
+        layout.addWidget(self.guardian_text)
+        self.fillers = QWidget(), QWidget()  # fiolka na srodku, a pusta lista pod naglowkiem
+        layout.addWidget(self.fillers[0], 1)
         self.vial = MagicProgressIndicator()
         self.work_text = words()
         self.work_text.setAlignment(Qt.AlignCenter)
         layout.addWidget(self.vial, 0, Qt.AlignHCenter)
         layout.addWidget(self.work_text)
-        layout.addStretch(0)
+        layout.addWidget(self.fillers[1], 1)
         row = QHBoxLayout()
         self.back_button = QPushButton(tr("Wróć"))
         self.back_button.clicked.connect(self.back.emit)
@@ -77,13 +120,14 @@ class RestoreView(QWidget):
         if self.process is not None:
             return
         self.loaded, self.points = False, []
-        self.list.clear()
+        self.table.fill([])
         self.tell("")
-        lines = [tr("Punkt powrotu to zapisany stan systemu sprzed aktualizacji. Pozwala cofnąć zmiany, gdy coś pójdzie źle."),
-                 tr("Odczytanie listy wymaga hasła. Niczego przy tym nie zmieniam.")]
+        lines = [tr("Punkt powrotu to zapisany stan systemu sprzed aktualizacji."), tr("Pozwala cofnąć zmiany, gdy coś pójdzie źle."),
+                 tr("Odczytanie listy wymaga uwierzytelnienia. Sam odczyt niczego nie zmienia.")]
         if item is not None and item.level == checks.INFO:  # brak narzedzia do migawek
             lines = [item.summary[:1].upper() + item.summary[1:] + ".", *item.details, "", tr("Możesz jednak przejrzeć same kopie plików startowych.")]
-        self.intro.setText("\n".join(lines))
+        self.first_text = "\n".join(lines)
+        self.intro.setText(self.first_text)
         self.sync()
 
     # ------------------------------------------------------------ wyswietlanie
@@ -95,11 +139,18 @@ class RestoreView(QWidget):
         self.result_icon.setVisible(bool(text))
 
     def chosen(self) -> list[restore.Point]:
-        return [p for row, p in enumerate(self.points) if p.free and self.list.item(row).checkState() == Qt.Checked]
+        """Wedlug modelu, nie ekranu: chroniony nie przejdzie, nawet gdyby tabela go zaznaczyla."""
+        marked = self.table.marked()
+        return [p for p in self.points if p.free and p.name in marked]
 
     def sync(self) -> None:
         busy = self.process is not None
-        self.list.setVisible(self.loaded and not busy)
+        self.table.setVisible(self.loaded and not busy and bool(self.points))
+        waiting = not self.loaded and not busy
+        self.guardian.setVisible(waiting)
+        self.guardian_text.setVisible(waiting)
+        for filler in self.fillers:
+            filler.setVisible(busy or self.loaded and not self.points)
         self.vial.setVisible(busy)
         self.work_text.setVisible(busy)
         self.vial.set_active(busy)
@@ -111,17 +162,7 @@ class RestoreView(QWidget):
     def show_data(self, data: dict) -> None:
         self.points = restore.points(data)
         self.loaded = True
-        self.list.blockSignals(True)
-        self.list.clear()
-        for p in self.points:
-            entry = QListWidgetItem(f"{p.title}   {p.note}")
-            if p.free:
-                entry.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
-                entry.setCheckState(Qt.Checked if p.marked else Qt.Unchecked)
-            else:
-                entry.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)  # czytelny, ale bez kratki
-            self.list.addItem(entry)
-        self.list.blockSignals(False)
+        self.table.fill(self.points)
         if not self.points:
             self.intro.setText(tr("Nie ma jeszcze żadnych kopii ani migawek."))
         elif data["blocked"]:
@@ -213,6 +254,7 @@ class RestoreView(QWidget):
                 self.tell(self.reason(code, said, tr("Usuwanie się nie powiodło: {}", said[-300:] or code)), checks.WARN)
             if data is None and code not in (126, 127):
                 self.loaded = False  # nie wiadomo, co zostalo; trzeba odczytac liste od nowa
+                self.intro.setText(self.first_text)
         self.removal = None
         self.sync()
 
