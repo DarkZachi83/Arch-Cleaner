@@ -16,8 +16,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import __version__, checks, i18n, restore, simple, space, state, theme, update
-from .health import CategoryView
+from . import __version__, aur, checks, i18n, restore, simple, space, state, theme, update, versions
+from .health import Action, CategoryView
 from .i18n import tr
 from .icons import IconManager, IconView
 from .switch import ThemeSwitch
@@ -32,12 +32,12 @@ SECTION_ICON, STATE_ICON, HEAD_ICON, MASCOT = 48, 16, 64, 260  # px, przed skalo
 CREDITS = "https://github.com/DarkZachi83/Arch-Cleaner"
 
 
-def terminal_command() -> list[str] | None:
+def terminal_command(*args: str) -> list[str] | None:
     """Pierwszy znaleziony terminal z arch-cleaner w srodku."""
     for name, extra in (("konsole", ["-e"]), ("kitty", []), ("xdg-terminal-exec", []), ("gnome-terminal", ["--"]), ("ptyxis", ["--"]),
                         ("alacritty", ["-e"]), ("foot", []), ("wezterm", ["start", "--"]), ("xfce4-terminal", ["-x"]), ("xterm", ["-e"])):
         if shutil.which(name):
-            return [name, *extra, "arch-cleaner"]
+            return [name, *extra, "arch-cleaner", *args]
     return None
 
 
@@ -148,6 +148,10 @@ class Window(QMainWindow):
         self.icons = IconManager()
         self.items: list[checks.Item] = []
         self.busy = False
+        self.aur_terminal: subprocess.Popen | None = None
+        self.aur_timer = QTimer(self)
+        self.aur_timer.setInterval(1000)
+        self.aur_timer.timeout.connect(self.aur_closed)
         self.keys: tuple[str, ...] | None = None  # None = wszystkie pozycje (tryb zaawansowany)
         self.setWindowTitle("Arch Cleaner")
         self.setWindowIcon(self.icons.icon("app"))
@@ -248,7 +252,9 @@ class Window(QMainWindow):
         self.build_details()
         self.health = CategoryView(self.icons, tr("Zdrowie komputera"))
         self.space_details = CategoryView(self.icons, tr("Zwolnij miejsce"), simple.space_state, simple.space_icon, bars=True)
-        self.updates_details = CategoryView(self.icons, tr("Aktualizacje"), simple.updates_state, simple.updates_icon, tables=True)
+        self.updates_details = CategoryView(self.icons, tr("Aktualizacje"), simple.updates_state, simple.updates_icon, tables=True,
+                                            action=self.updates_action)
+        self.updates_details.acted.connect(self.update_aur)
         for view in (self.health, self.space_details, self.updates_details):
             view.back.connect(lambda: self.pages.setCurrentWidget(self.home))
             self.pages.addWidget(view)
@@ -458,15 +464,49 @@ class Window(QMainWindow):
         self.refresh()
 
     def open_terminal(self) -> None:
-        cmd = terminal_command()
+        self.start_terminal()
+
+    def start_terminal(self, *args: str) -> subprocess.Popen | None:
+        cmd = terminal_command(*args)
         if cmd is None:
-            QMessageBox.information(self, "Arch Cleaner", tr("Nie znalazłem terminala. Uruchom w nim polecenie: arch-cleaner"))
-            return
+            QMessageBox.information(self, "Arch Cleaner", tr("Nie znalazłem terminala. Uruchom w nim polecenie: {}", " ".join(("arch-cleaner", *args))))
+            return None
         try:
-            subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError as exc:
             QMessageBox.warning(self, "Arch Cleaner", tr("\nNie udało się uruchomić {}: {}", cmd[0], exc).strip())
+            return None
+
+    # ------------------------------------------------------------ AUR w terminalu
+    def updates_action(self, item: checks.Item) -> Action | None:
+        """Przycisk tylko przy AUR i tylko gdy sa tam jakies nowe wersje. Reguly odraczania nie omija."""
+        if item.key != "aur" or not (item.count or versions.waiting(item)):
+            return None
+        text, name = tr("Zaktualizuj ({})", item.count), tr("Zaktualizuj AUR")
+        if self.aur_terminal is not None:
+            return Action(text, name, False, tr("Aktualizacja AUR jest otwarta w terminalu."))
+        if not item.count:
+            return Action(text, name, False, tip=tr("Przycisk włączy się, gdy pierwsza wersja będzie wystarczająco stara."))
+        why = aur.obstacle(self.items)
+        return Action(text, name, not why, why)
+
+    def update_aur(self, _key: str) -> None:
+        """Pytania yay i haslo sudo potrzebuja terminala; okno tylko go otwiera i czeka na koniec."""
+        if self.aur_terminal is not None or aur.obstacle(self.items):
+            return
+        self.aur_terminal = self.start_terminal("aur")
+        if self.aur_terminal is not None:
+            self.aur_timer.start()
+        self.updates_details.refresh_action()
+
+    def aur_closed(self) -> None:
+        if self.aur_terminal is not None and self.aur_terminal.poll() is None:
+            return
+        self.aur_timer.stop()
+        self.aur_terminal = None
+        self.updates_details.refresh_action()
+        self.refresh()
 
     def about(self) -> None:
         About(self, self.icons).exec()

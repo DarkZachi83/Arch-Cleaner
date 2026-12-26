@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from arch_cleaner import checks, config, i18n, prefs, restore, simple, space, state, update, versions  # noqa: E402
+from arch_cleaner import aur, checks, config, i18n, prefs, restore, simple, space, state, update, versions  # noqa: E402
 from arch_cleaner.checks import ERROR, INFO, OK, UNKNOWN, WARN, Item  # noqa: E402
 
 i18n.use("pl")  # testy sprawdzaja polskie teksty, takze na angielskim systemie
@@ -617,7 +617,7 @@ class LanguageTest(Temp):
     FILES = [Path(__file__).resolve().parent.parent / p for p in (
         "arch_cleaner/checks.py", "arch_cleaner/state.py", "arch_cleaner/app.py", "arch_cleaner/__main__.py",
         "arch_cleaner/simple.py", "arch_cleaner/gui.py", "arch_cleaner/update.py", "arch_cleaner/updater.py",
-        "arch_cleaner/restore.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/usage.py", "arch_cleaner/switch.py", "arch_cleaner/table.py", "arch_cleaner/versions.py", "arch_cleaner/theme.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
+        "arch_cleaner/restore.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/usage.py", "arch_cleaner/switch.py", "arch_cleaner/table.py", "arch_cleaner/versions.py", "arch_cleaner/aur.py", "arch_cleaner/theme.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
 
     def setUp(self):
         super().setUp()
@@ -885,6 +885,26 @@ Name            : mesa\nDescription     : Grafika\nInstalled Size  : 90.00 MiB\n
             with fake(yay=(1, "", "error: timeout")):
                 item = checks.aur(self.root)
             self.assertEqual((simple.updates_state(item).icon, versions.waiting(item)), ("state_unknown", 0))
+
+    def test_aur_command(self):
+        """arch-cleaner aur: najpierw warunki, potem kopia, na koncu yay bez dodatkowych opcji."""
+        ready, held = Item("aur", "", INFO, "", ["a 1-1 -> 2-1 [9d]"], 1), Item("aur", "", OK, "", self.AUR)
+        system = Item("updates", "", WARN, "", count=1)
+        engine = ["sudo", "/bin/true", "--lang", "pl", "--backup-only"]
+        for state_items, fresh, battery, codes, expected in (
+            ([], ready, False, [0, 0], [engine, ["yay", "-Sua"]]), ([], ready, False, [2, 0], [engine, ["yay", "-Sua"]]),
+            ([], ready, False, [1], [engine]), ([system], ready, False, [], []), ([], held, False, [], []), ([], ready, True, [], [])):
+            done = []
+
+            def run(cmd):
+                done.append(cmd)
+                return mock.Mock(returncode=codes[len(done) - 1])
+            with mock.patch.object(aur.state, "load", lambda: state_items), mock.patch.object(checks, "aur", lambda root: fresh), \
+                 mock.patch.object(checks, "aur_helper", lambda: "yay"), mock.patch.object(checks, "on_battery", lambda: battery), \
+                 mock.patch.object(update, "ENGINE", "/bin/true"), mock.patch.object(aur.subprocess, "run", run), \
+                 mock.patch("builtins.input", side_effect=EOFError), mock.patch("builtins.print"):
+                aur.run()
+            self.assertEqual(done, expected)
 
     def test_versions_flatpak(self):
         plain = Item("flatpak", "", INFO, "", ["org.a.Jeden", "org.b.Dwa"], 2)
@@ -1559,6 +1579,43 @@ class GuiTest(Temp):
         self.assertEqual(seen, [("Dostępne aktualizacje", "updates_ready", [1]), ("Oczekują zgodnie z regułą", "updates_waiting", [3]),
                                 ("Wszystko aktualne", "health_ok", []), ("Stan prawidłowy", "health_ok", [])])
         self.assertIn("1970", view.checked.text())  # data kontroli, a nie data aktualizacji
+
+    def test_aur_button(self):
+        view = self.open_updates()
+        ready = Item("aur", "Aktualizacje AUR", INFO, "1", ["a 1-1 -> 2-1 [9d]", "", "Czekaja:", *SpaceTest.AUR], 1)
+        system, held = self.window.items[0], self.window.items[1]
+        done = Item("updates", "Aktualizacje", OK, "system aktualny")
+        engine = mock.patch.object(update, "ENGINE", "/bin/true")
+        engine.start()
+        self.addCleanup(engine.stop)
+        with mock.patch.object(checks, "aur_helper", lambda: "yay"), mock.patch.object(gui.subprocess, "Popen") as popen, \
+             mock.patch.object(gui, "terminal_command", lambda *a: ["term", *a]):
+            for updates, aur_item, enabled, why in ((done, held, False, "wystarczająco stara"), (system, ready, False, "Najpierw"), (done, ready, True, "")):
+                self.window.use_items([updates, aur_item])
+                view.list.setCurrentRow(1)
+                self.app.processEvents()
+                self.assertEqual((view.button.isVisible(), view.button.isEnabled(), view.button.text()), (True, enabled, f"Zaktualizuj ({aur_item.count})"))
+                self.assertIn(why, view.button.toolTip())
+                self.assertEqual((view.why.isVisible(), view.button.accessibleName()), (why == "Najpierw", "Zaktualizuj AUR"))
+                view.button.click()
+                self.assertEqual(popen.called, enabled)
+            self.assertEqual(popen.call_args[0][0], ["term", "aur"])
+            self.assertFalse(view.button.isEnabled())  # drugi terminal sie nie otworzy
+            self.window.update_aur("aur")
+            popen.assert_called_once()
+            popen.return_value.poll.return_value = None
+            with mock.patch.object(self.window, "refresh") as refresh:
+                self.window.aur_closed()
+                refresh.assert_not_called()
+                popen.return_value.poll.return_value = 0
+                self.window.aur_closed()
+                refresh.assert_called_once()
+            self.assertTrue(view.button.isEnabled() and not self.window.aur_timer.isActive())
+            view.list.setCurrentRow(0)
+            self.assertTrue(view.button.isHidden())  # tylko przy AUR
+            self.window.use_items([done, Item("aur", "Aktualizacje AUR", OK, "wszystko aktualne")])
+            view.list.setCurrentRow(1)
+            self.assertTrue(view.button.isHidden())
 
     def test_updates_long_list_scrolls(self):
         view = self.open_updates(many=60)

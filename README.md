@@ -50,7 +50,8 @@ consent and password, makes a backup and a restore point, and then installs. AUR
   It never goes back, and bubbles show that work is going on.
 - If pacman has an unusual question, such as a package conflict, the update stops before any change.
 - **Updates** shows the current and new version of every package. AUR packages held back by your own yay rule are listed
-  separately, with the age of the new version.
+  separately, with the age of the new version. The **Update** button opens a terminal: first an optional backup and restore point,
+  then yay or paru with their own questions. It never skips your rule.
 
 <p align="center"><img src="docs/img/gui-updates-en.png" width="620" alt="AUR updates: three packages held back by the user's rule, with versions and age"></p>
 
@@ -160,6 +161,7 @@ python -m unittest discover -s tests     # window tests run when python-textual 
 - `arch_cleaner/health.py`, `usage.py`, `versions.py` – categories with details ("Computer health", "Free up space", "Updates"),
   disk bars and version tables; they only show results
 - `arch_cleaner/icons.py`, `theme.py` – the only places that know the icons and colours
+- `arch_cleaner/aur.py` – the AUR update in a terminal (`arch-cleaner aur`)
 - `arch_cleaner/table.py` – the table with checkboxes, shared by restore points and packages
 - `arch_cleaner/switch.py` – the light and dark mode switch
 - `arch_cleaner/prefs.py` – your choices: language and mode, in `~/.config/arch-cleaner/config.json`
@@ -226,7 +228,8 @@ i hasło, robi kopię i punkt powrotu, a potem instaluje. AUR, Flatpak i pliki `
   Nigdy się nie cofa, a bąbelki pokazują, że praca trwa.
 - Gdy pacman ma nietypowe pytanie, np. o konflikt pakietów, aktualizacja zatrzymuje się przed zmianami.
 - **Aktualizacje** pokazują obecną i nową wersję każdego pakietu. Pakiety AUR, które odkłada Twoja reguła yay, są osobno,
-  razem z wiekiem nowej wersji.
+  razem z wiekiem nowej wersji. Przycisk **Zaktualizuj** otwiera terminal: najpierw kopia i punkt powrotu do wyboru,
+  potem yay albo paru z własnymi pytaniami. Twojej reguły nigdy nie omija.
 
 <p align="center"><img src="docs/img/gui-updates-pl.png" width="620" alt="Aktualizacje AUR: trzy pakiety odroczone regułą użytkownika, z wersjami i wiekiem"></p>
 
@@ -336,6 +339,7 @@ python -m unittest discover -s tests     # testy okna działają, gdy jest pytho
 - `arch_cleaner/health.py`, `usage.py`, `versions.py` – kategorie ze szczegółami („Zdrowie komputera”, „Zwolnij miejsce”,
   „Aktualizacje”), paski dysków i tabele wersji; tylko pokazują wyniki
 - `arch_cleaner/icons.py`, `theme.py` – jedyne miejsca, które znają ikony i kolory
+- `arch_cleaner/aur.py` – aktualizacja AUR w terminalu (`arch-cleaner aur`)
 - `arch_cleaner/table.py` – tabela z kratkami, wspólna dla punktów powrotu i pakietów
 - `arch_cleaner/switch.py` – przełącznik trybu jasnego i ciemnego
 - `arch_cleaner/prefs.py` – Twoje wybory: język i tryb, w `~/.config/arch-cleaner/config.json`

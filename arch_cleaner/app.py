@@ -17,7 +17,7 @@ from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, SelectionList, Static
 from textual.widgets.selection_list import Selection
 
-from . import __version__, checks, i18n, state
+from . import __version__, aur, checks, i18n, state
 from .i18n import tr
 
 RESTART = "restart"  # wynik run(): otworz okno od nowa w innym jezyku
@@ -288,13 +288,7 @@ class ArchCleaner(App):
         self.in_terminal([helper, "-Sua"], before=self.aur_backup)
 
     def aur_backup(self) -> bool:
-        """Kopia jest do wyboru, ale gdy sie nie uda, aktualizacja nie rusza."""
-        code = subprocess.run(["sudo", ENGINE, "--lang", i18n.language(), "--backup-only"]).returncode
-        if code not in (0, 2):  # 2 = swiadoma rezygnacja z kopii
-            print(tr("\nKopia się nie udała, więc aktualizacja AUR się nie rozpoczęła."))
-            return False
-        print(tr("\nTeraz AUR. Pakiety tworzą użytkownicy: przejrzyj zmiany, gdy program je pokaże.\n"))
-        return True
+        return aur.backup()
 
     def action_flatpak(self) -> None:
         if any(i.key == "flatpak" for i in self.items):

@@ -293,7 +293,6 @@
   "Nie podłączono: {}": "Not mounted: {}",
   "Nic ich już nie wymaga.": "Nothing needs them any more.",
   "Naciśnij o, aby wybrać, co usunąć lub zachować.": "Press o to choose what to remove or keep.",
-  "gui: okno graficzne; status: wypisz stan; check: odśwież stan po cichu (dla timera); bez polecenia: wersja terminalowa": "gui: graphical window; status: print the status; check: refresh it quietly (for the timer); no command: terminal version",
   "Okno graficzne niedostępne ({}).\nZainstaluj: sudo pacman -S pyside6": "The graphical window is not available ({}).\nInstall: sudo pacman -S pyside6",
   "Sprawdzam komputer...": "Checking your computer...",
   "To potrwa chwilę. Niczego nie zmieniam.": "This takes a moment. Nothing is being changed.",
@@ -347,7 +346,6 @@
   "O programie": "About",
   "Zobacz szczegóły": "See details",
   "Sprawdzono: {}": "Checked: {}",
-  "Nie znalazłem terminala. Uruchom w nim polecenie: arch-cleaner": "No terminal found. Run this command in one: arch-cleaner",
   "Zapisane: {}": "Saved: {}",
   "sterowniki": "drivers",
   "dodatkowe sterowniki": "extra drivers",
@@ -530,6 +528,14 @@
   "Dostępne aktualizacje": "Updates available",
   "Pilna aktualizacja": "Urgent update",
   "Oczekują zgodnie z regułą": "Waiting according to your rule",
-  "Wszystko aktualne": "Everything up to date"
+  "Wszystko aktualne": "Everything up to date",
+  "gui: okno graficzne; status: wypisz stan; check: odśwież stan po cichu (dla timera); aur: zaktualizuj AUR; bez polecenia: wersja terminalowa": "gui: graphical window; status: print the status; check: refresh it quietly (for the timer); aur: update AUR; no command: terminal version",
+  "Nie znalazłem terminala. Uruchom w nim polecenie: {}": "No terminal found. Run this command in one: {}",
+  "Najpierw zaktualizuj system, potem AUR.": "Update the system first, then AUR.",
+  "Naciśnij Enter, aby zamknąć... ": "Press Enter to close... ",
+  "Aktualizacja AUR jest otwarta w terminalu.": "The AUR update is open in a terminal.",
+  "Przycisk włączy się, gdy pierwsza wersja będzie wystarczająco stara.": "The button turns on when the first version is old enough.",
+  "Zaktualizuj ({})": "Update ({})",
+  "Zaktualizuj AUR": "Update AUR"
  }
 }

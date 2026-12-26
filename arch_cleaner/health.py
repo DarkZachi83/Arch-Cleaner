@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from typing import Callable
 
 from PySide6.QtCore import QRect, QSize, Qt, Signal
@@ -22,6 +23,7 @@ from .usage import DiskList
 # px, przed skalowaniem ekranu
 CATEGORY_ICON, STATE_ICON, ROW, HEAD_ICON, GAP = 40, 24, 52, 64, 8
 MASCOT_MIN, MASCOT_MAX = 130, 260  # ponizej minimum rysunek ustepuje miejsca danym
+MASCOT_SMALL = 84  # pod tabelami, zeby zmiescil sie takze w oknie domyslnej wielkosci
 STATE_ROLE = Qt.UserRole
 
 
@@ -154,13 +156,25 @@ class BlockArea(QScrollArea):
         self.updateGeometry()  # zawijanie tekstu zmienia potrzebna wysokosc
 
 
+@dataclass
+class Action:
+    """Przycisk obok stanu kategorii."""
+    text: str
+    name: str  # pelna nazwa dla czytnika ekranu
+    enabled: bool = True
+    why: str = ""  # powod wylaczenia, widoczny jako tekst
+    tip: str = ""  # gdy powod wynika juz z opisu stanu, wystarczy podpowiedz
+
+
 class CategoryView(QWidget):
     back = Signal()
+    acted = Signal(str)  # klucz kategorii, ktorej przycisk nacisnieto
 
     def __init__(self, icons: IconManager, name: str, state: Callable[[checks.Item], simple.HealthState] = simple.health_state,
-                 icon: Callable[[str], str] = simple.health_icon, bars: bool = False, tables: bool = False) -> None:
+                 icon: Callable[[str], str] = simple.health_icon, bars: bool = False, tables: bool = False,
+                 action: Callable[[checks.Item], Action | None] = lambda item: None) -> None:
         super().__init__()
-        self.icons, self.state_of, self.icon_of, self.bars, self.tables = icons, state, icon, bars, tables
+        self.icons, self.state_of, self.icon_of, self.bars, self.tables, self.action_of = icons, state, icon, bars, tables, action
         self.items: list[checks.Item] = []
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 16)
@@ -204,7 +218,12 @@ class CategoryView(QWidget):
         self.state = self.label(bold=True)
         line.addWidget(self.state_icon)
         line.addWidget(self.state, 1)
+        self.button = QPushButton()
+        self.button.clicked.connect(lambda: self.acted.emit(self.items[self.list.currentRow()].key))
+        line.addWidget(self.button)
         column.addLayout(line)
+        self.why = self.label()
+        column.addWidget(self.why)
         self.intro = self.label()  # opis nad paskami dyskow
         column.addWidget(self.intro)
         self.disks = DiskArea()
@@ -216,7 +235,7 @@ class CategoryView(QWidget):
         column.addWidget(self.view)
         self.checked = self.label()  # data pod paskami dyskow
         column.addWidget(self.checked)
-        self.mascot = MascotView(icons)
+        self.mascot = MascotView(icons, MASCOT_SMALL if tables else MASCOT_MIN)
         column.addWidget(self.mascot, 1)
 
         split = QSplitter()
@@ -269,7 +288,7 @@ class CategoryView(QWidget):
         if not 0 <= row < len(self.items):
             for part in (self.name, self.summary, self.state, self.view):
                 part.clear()
-            for part in (self.intro, self.disks, self.blocks, self.checked):
+            for part in (self.intro, self.disks, self.blocks, self.checked, self.button, self.why):
                 part.hide()
             self.mascot.show_state("")
             return
@@ -281,6 +300,7 @@ class CategoryView(QWidget):
         self.state_icon.set_icon(self.icons.icon(state.icon))
         self.state.setText(state.label)
         tint(self.state, state.tone or item.level)
+        self.show_action(self.action_of(item))
         when = time.strftime("%d.%m.%Y %H:%M", time.localtime(item.checked_at))
         disks, details = simple.disk_usage(item) if self.bars and item.key == "disk" else ([], item.details)
         explained = simple.explain(item.key)
@@ -303,3 +323,19 @@ class CategoryView(QWidget):
         self.view.setPlainText("\n".join(details) if spread else "\n\n".join(filter(None, [explained, "\n".join(details), checked])))
         self.view.setVisible(bool(details) or not spread)
         self.mascot.show_state(state.mascot)
+
+    def show_action(self, action: Action | None) -> None:
+        self.button.setVisible(action is not None)
+        self.why.setText(action.why if action else "")
+        self.why.setVisible(bool(self.why.text()))
+        if action:
+            self.button.setText(action.text)
+            self.button.setEnabled(action.enabled)
+            self.button.setAccessibleName(action.name)
+            self.button.setToolTip(action.why or action.tip)
+
+    def refresh_action(self) -> None:
+        """Sam przycisk, bez wypelniania widoku od nowa."""
+        row = self.list.currentRow()
+        if 0 <= row < len(self.items):
+            self.show_action(self.action_of(self.items[row]))
