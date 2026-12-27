@@ -215,6 +215,43 @@ class ChecksTest(Temp):
         base = ["/dev/sda1 / ext4 rw 0 0", "systemd-1 /mnt/uspiony autofs rw 0 0"]
         self.put("proc/self/mounts", "\n".join([*base, *(" ".join((*row, "rw 0 0")) for row in rows)]) + "\n")
 
+    TPM = ["systemd-pcrlogin@1000.service", "systemd-pcrlogin@965.service", "systemd-pcrproduct.service", "systemd-tpm2-setup-early.service"]
+
+    def tpm(self, disks, more=(), code=0):
+        def answer(cmd, timeout=60):
+            if cmd[0] == "lsblk":
+                return code, disks, ""
+            return 0, "" if "--user" in cmd else "\n".join(f"{u} loaded failed failed x" for u in [*self.TPM, *more]), ""
+        with mock.patch.object(checks, "run", answer):
+            return checks.services(self.root)
+
+    def test_tpm_records_without_encryption(self):
+        item = self.tpm("\nvfat\nbtrfs\n")
+        self.assertEqual((item.level, item.count, item.notice), (INFO, 0, ""))
+        self.assertTrue(all(unit in item.details for unit in self.TPM) and "Nie masz zaszyfrowanego dysku" in item.details[-1])
+        self.assertEqual(simple.cards([item])[3].level, OK)
+        real = self.tpm("vfat\nbtrfs\n", ["cups.service"])  # prawdziwa awaria zostaje i liczy sie sama
+        self.assertEqual((real.level, real.count, real.details[0]), (ERROR, 1, "cups.service (systemowa)"))
+
+    def test_tpm_records_with_encryption_stay_a_failure(self):
+        for disks, code in (("vfat\ncrypto_LUKS\nbtrfs\n", 0), ("", 0), ("vfat\n", 1)):  # szyfrowanie, brak danych, blad odczytu
+            item = self.tpm(disks, code=code)
+            self.assertEqual((item.level, item.count), (ERROR, 4))
+        similar = ["systemd-tpm2-setup.service", "systemd-pcrlogin@x.service", "my-systemd-pcrproduct.service"]
+        self.assertEqual(self.tpm("btrfs\n", similar).count, 3)
+
+    def test_headline_agrees_with_health(self):
+        fine = [Item("updates", "a", OK, "x"), Item("kernel", "k", OK, "x")]
+        self.assertEqual(simple.headline(fine).title, "Wszystko w porządku")
+        bad = simple.headline([*fine, Item("services", "u", ERROR, "x")])
+        self.assertEqual((bad.icon, bad.title), ("state_ok", "Komputer jest aktualny"))
+        self.assertNotIn("Nie musisz", bad.text)
+
+    def test_one_version(self):
+        import arch_cleaner
+        script = (Path(__file__).resolve().parent.parent / "scripts/system-update.sh").read_text()
+        self.assertIn(f"readonly VERSION='{arch_cleaner.__version__}'", script)
+
     def test_resting_shares(self):
         opts = "password=tajne,_netdev,nofail,x-systemd.automount 0 0"
         self.put("etc/fstab", f"# //nas/stary /mnt/stary cifs x 0 0\nUUID=1 / btrfs rw 0 0\n\n//nas/Filmy /mnt/Filmy cifs {opts}\n"

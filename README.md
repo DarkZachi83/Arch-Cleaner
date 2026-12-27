@@ -58,6 +58,8 @@ under Updates: they open a terminal, where yay or flatpak asks for consent. `.pa
 
 <p align="center"><img src="docs/img/gui-updates-en.png" width="620" alt="AUR updates: three packages held back by the user's rule, with versions and age"></p>
 
+<p align="center"><img src="docs/img/gui-flatpak-en.png" width="620" alt="Flatpak updates: apps and runtimes in two tables, each with a name and an identifier"></p>
+
 - **Restore points** lists the snapshots and deletes the ones you choose, with the same rules as the terminal: the 2 newest,
   the baseline and other programs' snapshots are protected. You see the exact list and confirm it with your password.
   **Create snapshot** saves the current state together with a backup of the boot files, with the same engine as before an update.
@@ -92,6 +94,8 @@ under Updates: they open a terminal, where yay or flatpak asks for consent. `.pa
   starts. Time in sleep does not count. Closing the window hides it next to the clock; **Quit** really ends the program.
   In the background it only reads: it never installs, deletes or asks for a password.
 
+<p align="center"><img src="docs/img/gui-menu-en.png" width="620" alt="The More menu: start at login and how often to check for updates"></p>
+
 | Icon next to the clock | Meaning |
 |---|---|
 | green shield | everything is fine |
@@ -106,7 +110,8 @@ under Updates: they open a terminal, where yay or flatpak asks for consent. `.pa
 
 ### Quick start
 
-It works on Arch Linux, EndeavourOS and CachyOS. On other Arch-based systems the installer warns you first.
+It is made for Arch Linux, EndeavourOS and CachyOS. On other Arch-based systems the installer warns you first.
+Please read the [limits](#limits--read-before-you-trust-it) before the first update.
 
 ```
 git clone https://github.com/DarkZachi83/Arch-Cleaner.git && cd Arch-Cleaner
@@ -117,6 +122,9 @@ arch-cleaner
 The installer shows what it found on your computer and asks before it does anything. It offers to add
 `python-textual`, `pacman-contrib` and `fakeroot` (used to check for updates); if the system is out of date, it suggests a full update first.
 Update: `git pull && ./install.sh`. Remove: `./uninstall.sh` (backups and snapshots stay).
+
+The repository is about 47 MB, mostly original artwork. The source archive on the [releases page](https://github.com/DarkZachi83/Arch-Cleaner/releases)
+is about 12 MB; with it, updating means downloading the new archive and running `./install.sh` again. What changed: [CHANGELOG](CHANGELOG.md).
 
 ### Snapshots and settings
 
@@ -169,8 +177,11 @@ sudo arch-pacnew.py              # .pacnew files, one by one
 
 ### Limits – read before you trust it
 
-- On real hardware it has been used on **one computer** so far: the author's laptop (Btrfs, Timeshift, systemd-boot,
-  NVIDIA). Snapper, rsync, GRUB, `/efi`, Limine and unified kernel images were tested only in simulations.
+- On real hardware it has been used on **two laptops** so far, both with Arch, Plasma, Btrfs, Timeshift and NVIDIA. One starts from
+  systemd-boot with a separate kernel and initramfs, the other from a unified kernel image. Snapper, rsync, GRUB, `/efi`, Limine, EndeavourOS, CachyOS and
+  desktops other than Plasma were tested only in simulations or not at all.
+- **Going all the way back to a restore point has not been tried on a real computer yet.** The program makes and checks restore points, but restoring
+  is done by Timeshift or Snapper. Keep a bootable USB stick and a copy of your important files.
 - If `/boot` is a separate partition, a snapshot doesn't include it, so going back means restoring **both** the `/boot` backup and the snapshot.
 - If your snapshots include `@home`, restoring them can also take your personal files back in time.
 - Snapshots on the same disk are **not a backup** against disk failure.
@@ -275,6 +286,8 @@ w „Aktualizacjach”: otwierają terminal, w którym o zgodę pyta yay albo fl
 
 <p align="center"><img src="docs/img/gui-updates-pl.png" width="620" alt="Aktualizacje AUR: trzy pakiety odroczone regułą użytkownika, z wersjami i wiekiem"></p>
 
+<p align="center"><img src="docs/img/gui-flatpak.png" width="620" alt="Aktualizacje Flatpak: aplikacje i środowiska w dwóch tabelach, z nazwą i identyfikatorem"></p>
+
 - **Punkty powrotu** pokazują migawki i usuwają wybrane, na zasadach z terminala: 2 najnowsze, bazowa i migawki innych
   programów są chronione. Widzisz dokładną listę i potwierdzasz ją hasłem.
   **Utwórz migawkę** zapisuje obecny stan razem z kopią plików startowych, tym samym silnikiem co przed aktualizacją.
@@ -309,6 +322,8 @@ w „Aktualizacjach”: otwierają terminal, w którym o zgodę pyta yay albo fl
   programu. Czas uśpienia się nie liczy. Zamknięcie okna chowa je przy zegarze, a **Zakończ program** naprawdę go kończy.
   W tle program tylko czyta: niczego nie instaluje, nie usuwa i nie pyta o hasło.
 
+<p align="center"><img src="docs/img/gui-menu.png" width="620" alt="Menu Więcej: start po zalogowaniu i częstotliwość sprawdzania aktualizacji"></p>
+
 | Ikona przy zegarze | Znaczenie |
 |---|---|
 | zielona tarcza | wszystko w porządku |
@@ -323,7 +338,8 @@ w „Aktualizacjach”: otwierają terminal, w którym o zgodę pyta yay albo fl
 
 ### Szybki start
 
-Działa na Arch Linux, EndeavourOS i CachyOS. Na innych systemach opartych na Archu instalator najpierw ostrzeże.
+Powstał dla Arch Linux, EndeavourOS i CachyOS. Na innych systemach opartych na Archu instalator najpierw ostrzeże.
+Przed pierwszą aktualizacją przeczytaj proszę [ograniczenia](#ograniczenia--przeczytaj-zanim-zaufasz).
 
 ```
 git clone https://github.com/DarkZachi83/Arch-Cleaner.git && cd Arch-Cleaner
@@ -334,6 +350,9 @@ arch-cleaner
 Instalator pokazuje, co znalazł na Twoim komputerze, i pyta, zanim cokolwiek zrobi. Zaproponuje
 `python-textual`, `pacman-contrib` i `fakeroot` (sprawdzanie aktualizacji); jeśli system jest nieaktualny, najpierw zaleci pełną aktualizację.
 Nowa wersja: `git pull && ./install.sh`. Usunięcie: `./uninstall.sh` (kopie i migawki zostają).
+
+Repozytorium ma około 47 MB, głównie przez oryginały grafik. Archiwum ze [strony wydań](https://github.com/DarkZachi83/Arch-Cleaner/releases)
+ma około 12 MB; wtedy nowa wersja to pobranie nowego archiwum i ponowne `./install.sh`. Co się zmieniło: [CHANGELOG](CHANGELOG.md).
 
 ### Migawki i ustawienia
 
@@ -386,8 +405,11 @@ sudo arch-pacnew.py              # pliki .pacnew, jeden po drugim
 
 ### Ograniczenia – przeczytaj, zanim zaufasz
 
-- Na prawdziwym sprzęcie program działał dotąd na **jednym komputerze**: laptopie autora (Btrfs, Timeshift,
-  systemd-boot, NVIDIA). Snapper, rsync, GRUB, `/efi`, Limine i obrazy UKI były sprawdzane tylko w symulacji.
+- Na prawdziwym sprzęcie program działał dotąd na **dwóch laptopach**, oba z Archem, Plasmą, Btrfs, Timeshift i NVIDIĄ. Jeden startuje
+  z systemd-boot z osobnym kernelem i initramfs, drugi z obrazu UKI. Snapper, rsync, GRUB, `/efi`, Limine, EndeavourOS, CachyOS i pulpity
+  inne niż Plasma były sprawdzane tylko w symulacji albo wcale.
+- **Pełnego powrotu do punktu powrotu nikt jeszcze nie próbował na prawdziwym komputerze.** Program tworzy i sprawdza punkty powrotu, ale przywraca
+  je Timeshift albo Snapper. Miej pod ręką startowy pendrive i kopię ważnych plików.
 - Jeśli `/boot` jest osobną partycją, migawka jej nie obejmuje, więc powrót wymaga przywrócenia **obu** części: kopii `/boot` i migawki.
 - Jeśli Twoje migawki obejmują `@home`, ich przywrócenie może cofnąć także Twoje prywatne pliki.
 - Migawki na tym samym dysku **nie są kopią zapasową** na wypadek awarii dysku.

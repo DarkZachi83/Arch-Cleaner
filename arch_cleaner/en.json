@@ -669,6 +669,11 @@
   "Środowisko": "Runtime",
   "Identyfikator": "Identifier",
   "Zainstaluj go w terminalu:\n{}": "Install it in a terminal:\n{}",
-  "Wersja": "Version"
+  "Wersja": "Version",
+  "Zapis przebiegu startu w układzie TPM nie działa:": "Recording the startup in the TPM chip does not work:",
+  "To częsta usterka nowych wersji systemd. Nie masz zaszyfrowanego dysku, więc nic od niej nie zależy i nie musisz nic robić.": "This is a common glitch in recent systemd versions. You have no encrypted disk, so nothing depends on it and there is nothing to do.",
+  "działają (bez zapisów w TPM)": "running (no TPM records)",
+  "Komputer jest aktualny": "The computer is up to date",
+  "W „Zdrowiu komputera” jest coś do sprawdzenia.": "There is something worth a look in “Computer health”."
  }
 }

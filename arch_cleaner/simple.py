@@ -56,6 +56,8 @@ def headline(items: list[Item]) -> Card:
     if updates.level == UNKNOWN:
         return Card("state_unknown", tr("Nie udało się sprawdzić aktualizacji"),
                     tr("Sprawdź połączenie z internetem i spróbuj ponownie."), UNKNOWN, ("updates",))
+    if _health(it).level != OK:  # zielone "nie musisz nic robic" nie moze stac nad czerwonym wpisem
+        return Card("state_ok", tr("Komputer jest aktualny"), tr("W „Zdrowiu komputera” jest coś do sprawdzenia."), OK)
     return Card("state_ok", tr("Wszystko w porządku"), tr("Komputer jest aktualny. Nie musisz nic robić."), OK)
 
 

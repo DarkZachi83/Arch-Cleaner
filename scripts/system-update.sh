@@ -45,6 +45,7 @@ ARCHIVE=''      # ustawiane po wczytaniu konfiguracji
 TOOL=''         # wykryte narzedzie do migawek
 BOOT_PARTS=()   # co trafia do kopii, wzgledem /
 BOOT_KNOWN=0    # czy przed zmianami rozpoznano uklad plikow startowych
+readonly VERSION='0.8.0-rc1'   # ta sama co w arch_cleaner/__init__.py; pilnuje tego test
 PROBLEMS=0   # liczba ostrzezen
 UPDATES=-1   # -1 = nieznana, 0 = brak
 CHANGED=0
@@ -701,7 +702,7 @@ main() {
   install -m 600 /dev/null "$LOG_FILE"
   trap 'rc=$?; put "$RED" "$(t "  ✗ Nieoczekiwany błąd: kod $rc, linia $LINENO. Log: $LOG_FILE" "  ✗ Unexpected error: code $rc, line $LINENO. Log: $LOG_FILE")"' ERR
 
-  put "$BOLD" "ARCH MAINTENANCE 4.1 — $STAMP"
+  put "$BOLD" "Arch Cleaner $VERSION — $STAMP"
   load_config
   emit event stage name prepare
   preflight

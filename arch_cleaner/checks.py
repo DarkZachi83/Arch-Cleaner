@@ -343,6 +343,16 @@ def reachable(host: str, port: int) -> bool:
         return False
 
 
+# Zapisy przebiegu startu w ukladzie TPM (NvPCR). Na wielu komputerach nie dzialaja, a licza sie tylko przy szyfrowaniu dysku.
+TPM_RECORDS = re.compile(r"systemd-(pcrlogin@\d+|pcrproduct|tpm2-setup-early)\.service")
+
+
+def may_be_encrypted() -> bool:
+    """False tylko wtedy, gdy na pewno nie ma zaszyfrowanego dysku; watpliwosc liczy sie jako szyfrowanie."""
+    rc, out, _ = run(["lsblk", "-rno", "FSTYPE"], timeout=10)
+    return rc != 0 or not lines(out) or any(kind.strip() == "crypto_LUKS" for kind in lines(out))
+
+
 def services(root: Path) -> Item:
     from .services import describe, groups  # tamten modul korzysta z tego
 
@@ -354,19 +364,27 @@ def services(root: Path) -> Item:
     network = failed_network_mounts(system)
     # app-*: okna uruchomione z pulpitu; ich zamkniecie z bledem to nie awaria uslugi.
     apps = list(dict.fromkeys(u for u in user if u.startswith("app-")))
-    found = [tr("{} (systemowa)", u) for u in system if u not in network]
+    records = [u for u in system if TPM_RECORDS.fullmatch(u)]
+    if records and may_be_encrypted():
+        records = []  # przy szyfrowaniu to moze byc wazne, wiec zostaje zwykla awaria
+    found = [tr("{} (systemowa)", u) for u in system if u not in network and u not in records]
     found += [tr("{} (użytkownika)", u) for u in user if u not in apps]
     known = describe(root, apps)
     app_lines = [tr("Aplikacje, które zakończyły się błędem:"), *apps, "",
                  tr("Jeśli działają, wyczyść wpisy: systemctl --user reset-failed")] if apps else []
+    tpm = [tr("Zapis przebiegu startu w układzie TPM nie działa:"), *records, "",
+           tr("To częsta usterka nowych wersji systemd. Nie masz zaszyfrowanego dysku, więc nic od niej nie zależy i nie musisz nic robić.")] if records else []
+    app_lines += [*([""] if app_lines and tpm else []), *tpm]
     if found:
         text = plural(len(found), "usługa z awarią", "usługi z awarią", "usług z awarią")
         return Item(key, title, ERROR, text,
                     [*found, "", tr("Szczegóły: systemctl status NAZWA (dla usług użytkownika dodaj --user)"),
-                     *([""] if apps else []), *app_lines], len(found), text, apps=known)
+                     *([""] if app_lines else []), *app_lines], len(found), text, apps=known)
     if apps:
         text = plural(len(groups(known)), "aplikacja", "aplikacje", "aplikacji")
         return Item(key, title, INFO, tr("działają ({} z błędem)", text), app_lines, len(apps), apps=known)
+    if tpm:
+        return Item(key, title, INFO, tr("działają (bez zapisów w TPM)"), tpm)
     return Item(key, title, OK, tr("żadna nie zgłasza awarii"))
 
 
