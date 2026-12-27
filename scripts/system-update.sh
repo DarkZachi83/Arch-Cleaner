@@ -558,6 +558,13 @@ verify_boot() {
     done
     if [[ -z "$initrd" ]]; then
       warn "Kernel $name: brak lub pusty initramfs" "Kernel $name: initramfs missing or empty"
+    elif [[ "$initrd" == *.efi ]]; then
+      # mkinitcpio celowo nadaje obrazowi UKI date sprzed budowania, wiec liczy sie wersja kernela w srodku, a nie data.
+      if grep -aqF "${dir##*/} (" "$initrd"; then
+        ok "Kernel $name: obraz startowy ma właściwą wersję ${dir##*/}" "Kernel $name: the boot image has the right version ${dir##*/}"
+      else
+        warn "$initrd nie zawiera kernela ${dir##*/} — sprawdź jego budowanie" "$initrd does not contain kernel ${dir##*/} — check how it is built"
+      fi
     elif [[ "$initrd" -ot "$kernel" ]]; then
       warn "$initrd jest starszy niż kernel — sprawdź jego budowanie" "$initrd is older than the kernel — check how it is built"
     else

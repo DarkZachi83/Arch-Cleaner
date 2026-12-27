@@ -215,7 +215,8 @@ class RestoreView(QWidget):
                 p.marked = p.free and p.name in chosen
         self.table.fill(self.points)
         if not self.points:
-            self.intro.setText(tr("Nie ma jeszcze żadnych kopii ani migawek."))
+            self.intro.setText(tr("Nie ma jeszcze żadnych kopii ani migawek.") if self.tool == "none" else
+                               tr("Nie ma jeszcze żadnych migawek. Pierwszą zrobisz przyciskiem „Utwórz migawkę”."))
         elif data["blocked"]:
             self.intro.setText(tr("Usuwanie zablokowane: {}", data["blocked"]))
         else:

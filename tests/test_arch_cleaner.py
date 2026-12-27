@@ -577,6 +577,35 @@ class RetentionTest(Temp):
         self.assertEqual(self.archives(), 7)
 
 
+class TimeshiftListTest(Temp):
+    HEAD = "Mounted '/dev/nvme0n1p2' (subvolid=0) at '/run/timeshift/6268/backup'\nDevice : /dev/nvme0n1p2\nMode   : BTRFS\n"
+
+    def read(self, code, out, err=""):
+        done = subprocess.CompletedProcess([], code, out, err)
+        with mock.patch.object(retention.subprocess, "run", lambda *a, **k: done):
+            return retention.Timeshift().read()
+
+    def test_no_snapshots_yet(self):
+        # Prawdziwa odpowiedz z laptopa bez migawek; Timeshift konczy sie wtedy kodem 1.
+        self.assertEqual(self.read(1, self.HEAD + "Status : No snapshots on this device\nFirst snapshot requires: 0 B\n\nNo snapshots found\n"), [])
+        data = retention.as_data([], self.root / "brak", 5, "", "timeshift-btrfs")
+        self.assertEqual((data["snapshots"], data["blocked"]), ([], ""))
+
+    def test_errors_say_why(self):
+        for out, err, words in (("Device : Not Selected\nNo snapshots found\n", "", "nie ma wybranego dysku"),
+                                ("", "Another instance of this application is running (PID=5)\n", "Zamknij jego okno"),
+                                (self.HEAD, "E: Failed to mount device\n", "E: Failed to mount device"), ("", "", "błąd: 1")):
+            with self.assertRaises(ValueError) as caught:
+                self.read(1, out, err)
+            self.assertIn(words, str(caught.exception))
+
+    def test_missing_tool_is_forgotten(self):
+        none, unknown = Item("snapshots", "Migawki", INFO, "brak narzędzia"), Item("snapshots", "Migawki", UNKNOWN, "naciśnij s")
+        self.assertEqual(state.merge([unknown], [none]), [unknown])
+        read = Item("snapshots", "Migawki", OK, "6 migawek")
+        self.assertEqual(state.merge([unknown], [read]), [read])
+
+
 class TimeshiftRulesTest(RetentionTest):
     def test_refuses_foreign_and_baseline(self):
         for name in (BASE, "2026-04-01_00-00-00", "2026-04-02_00-00-00"):

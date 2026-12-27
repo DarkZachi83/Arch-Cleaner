@@ -656,6 +656,10 @@
   "niepodłączone: {}": "not connected: {}",
   "{}, uśpione: {}": "{}, asleep: {}",
   "Podłączy się, gdy wejdziesz do folderu": "Connects when you open the folder",
-  "Niepodłączony": "Not connected"
+  "Niepodłączony": "Not connected",
+  "Timeshift jest otwarty. Zamknij jego okno i spróbuj ponownie.": "Timeshift is open. Close its window and try again.",
+  "Timeshift nie ma wybranego dysku na migawki. Uruchom go i dokończ ustawienia.": "Timeshift has no disk chosen for snapshots. Start it and finish the setup.",
+  "Timeshift zgłosił błąd: {}": "Timeshift reported an error: {}",
+  "Nie ma jeszcze żadnych migawek. Pierwszą zrobisz przyciskiem „Utwórz migawkę”.": "There are no snapshots yet. Make the first one with the “Create snapshot” button."
  }
 }

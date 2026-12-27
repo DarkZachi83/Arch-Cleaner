@@ -10,7 +10,20 @@ t() { if [[ -n "$EN" ]]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 
 (( EUID != 0 )) || { echo "$(t 'Uruchom bez sudo: ./install.sh' 'Run without sudo: ./install.sh')" >&2; exit 1; }
 [[ -t 0 ]] || { echo "$(t 'Wymagany terminal interaktywny.' 'An interactive terminal is needed.')" >&2; exit 1; }
-ask() { local a=''; read -r -p "$1 $(t '[t/N]' '[y/N]') " a || true; [[ "$a" == [tTyY] ]]; }
+# read -e rozumie strzalki i kasowanie polskich liter; bez tego zostaja po nich niewidoczne znaki i "t" nie jest juz "t".
+ask() {
+  local a _
+  for _ in 1 2 3; do
+    a=''
+    read -r -e -p "$1 $(t '[t/N]' '[y/N]') " a || { echo; return 1; }
+    case "${a,,}" in
+      t|tak|y|yes) return 0 ;;
+      ''|n|nie|no) return 1 ;;
+    esac
+    t 'Nie rozumiem odpowiedzi. Wpisz t (tak) albo n (nie).' 'I did not understand. Type y (yes) or n (no).'; echo
+  done
+  return 1
+}
 
 LIB=/usr/local/lib/arch-cleaner
 SHARE=/usr/local/share/arch-cleaner

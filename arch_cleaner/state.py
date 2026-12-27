@@ -11,7 +11,7 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from .checks import UNKNOWN, Item
+from .checks import INFO, UNKNOWN, Item
 from .i18n import language, tr
 
 
@@ -60,7 +60,8 @@ def load() -> list[Item]:
 
 def merge(new: list[Item], old: list[Item]) -> list[Item]:
     """Bez sieci zachowaj poprzedni wynik (z jego data) zamiast go kasowac."""
-    known = {i.key: i for i in old if i.level != UNKNOWN and i.lang == language()}
+    # "Brak narzedzia do migawek" (INFO) nie przetrwa jego instalacji: nowa kontrola powiedzialaby to samo, gdyby nadal go nie bylo.
+    known = {i.key: i for i in old if i.level != UNKNOWN and i.lang == language() and not (i.key == "snapshots" and i.level == INFO)}
     return [known.get(i.key, i) if i.level == UNKNOWN else i for i in new]
 
 

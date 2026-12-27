@@ -45,7 +45,20 @@ class Timeshift:
     """Btrfs i rsync maja to samo polecenie i ten sam format listy."""
 
     def read(self) -> list[Snapshot]:
-        out = subprocess.run(['timeshift', '--list'], capture_output=True, text=True, check=True).stdout
+        # LC_ALL=C: ponizej rozpoznajemy odpowiedzi po angielskich slowach.
+        p = subprocess.run(['timeshift', '--list'], capture_output=True, text=True, errors='replace', env={**os.environ, 'LC_ALL': 'C.UTF-8'})
+        out = p.stdout
+        if p.returncode:
+            said = out + p.stderr
+            # Przy zerze migawek Timeshift tez konczy sie kodem 1. Pusta lista jest prawdziwa tylko wtedy, gdy ma wybrany dysk.
+            if 'No snapshots found' in said and re.search(r'^Device\s*:\s*/dev/', said, re.M):
+                return []
+            if 'nother instance' in said:
+                raise ValueError(tr("Timeshift jest otwarty. Zamknij jego okno i spróbuj ponownie."))
+            if re.search(r'^Device\s*:\s*Not Selected', said, re.M):
+                raise ValueError(tr("Timeshift nie ma wybranego dysku na migawki. Uruchom go i dokończ ustawienia."))
+            last = [line.strip() for line in said.splitlines() if line.strip()]
+            raise ValueError(tr("Timeshift zgłosił błąd: {}", last[-1] if last else p.returncode))
         found = []
         for m in map(TIMESHIFT_RE.match, out.splitlines()):
             if m:
