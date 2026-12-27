@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from . import checks, simple
@@ -148,8 +148,10 @@ class DiskList(QWidget):
         self.column.setContentsMargins(0, 0, 8, 0)
         self.column.setSpacing(4)
 
-    def add(self, text: str, bold: bool = False) -> None:
+    def add(self, text: str, bold: bool = False, quiet: bool = False) -> None:
         label = text_label(text, bold)
+        if quiet:
+            label.setForegroundRole(QPalette.PlaceholderText)  # idzie za motywem
         label.setWordWrap(True)
         self.column.addWidget(label)
 
@@ -166,6 +168,10 @@ class DiskList(QWidget):
                 continue
             if isinstance(usage, simple.Share):
                 self.add(usage.mount, bold=True)
+                if usage.resting:  # bez paska: to nie awaria i nie ma czego mierzyc
+                    self.add(usage.resting, quiet=True)
+                    self.column.addSpacing(6)
+                    continue
                 state = tr("Podłączony, brak odczytu pojemności") if usage.connected else tr("Niedostępny")
                 self.add(state)
                 self.column.addWidget(NoBar(state))

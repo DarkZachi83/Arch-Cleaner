@@ -210,6 +210,7 @@ class Share:
     """Udzial sieciowy bez liczb: niepodlaczony albo podlaczony, ale serwer nie podal pojemnosci."""
     mount: str
     connected: bool = False
+    resting: str = ""  # nic zlego sie nie dzieje: udzial czeka, az bedzie potrzebny
 
 
 def network_shares(item: Item) -> list[Usage | Share | str]:
@@ -217,12 +218,16 @@ def network_shares(item: Item) -> list[Usage | Share | str]:
     Pusta lista = brak udzialow w wyniku, zostaje zwykly tekst."""
     found: list[Usage | Share | str] = []
     unread = tr("{}  (brak odczytu)", "")
+    resting = {tr("{}  (podłączy się, gdy wejdziesz do folderu)", ""): tr("Podłączy się, gdy wejdziesz do folderu"),
+               tr("{}  (niepodłączony)", ""): tr("Niepodłączony")}
     for line in item.details:
         read = usage(line)
         if read:
             found.append(read)
         elif line.startswith("/") and line.endswith(unread):
             found.append(Share(line.removesuffix(unread), connected=True))
+        elif line.startswith("/") and (tail := next((t for t in resting if line.endswith(t)), "")):
+            found.append(Share(line.removesuffix(tail), resting=resting[tail]))
         elif re.fullmatch(r"/.*|\S+\.mount", line):
             found.append(Share(line))
         elif found and isinstance(found[-1], str):

@@ -77,7 +77,7 @@ consent and password, makes a backup and a restore point, and then installs. AUR
 <p align="center"><img src="docs/img/gui-advanced-en.png" width="620" alt="Advanced mode: a grouped list of all checks and the details of the pacman cache"></p>
 
 - **Network drives** are grouped by server, each share with its own free space bar. Shares that are not connected are grey and
-  marked "Unavailable". The program never mounts anything, and a server that does not answer cannot freeze the window.
+  marked "Unavailable"; ones that connect only when you open the folder are listed as such. The program never mounts anything, and a server that does not answer cannot freeze the window.
 - **Services** lists failed services and, separately, desktop apps that ended with an error. **Clear failed states** removes only
   the recorded errors of those apps, after you confirm the exact list. It runs as you, without administrator privileges. It does not
   fix or restart anything, and never touches system services. The result is checked again and noted in `~/.cache/arch-cleaner/services.log`.
@@ -293,7 +293,7 @@ i hasło, robi kopię i punkt powrotu, a potem instaluje. AUR, Flatpak i pliki `
 <p align="center"><img src="docs/img/gui-advanced.png" width="620" alt="Tryb zaawansowany: lista wszystkich kontroli w grupach i szczegóły cache pacmana"></p>
 
 - **Dyski sieciowe** są pogrupowane według serwerów, a każdy udział ma własny pasek wolnego miejsca. Niepodłączone są szare
-  i mają napis „Niedostępny”. Program niczego nie montuje, a serwer, który nie odpowiada, nie zawiesi okna.
+  i mają napis „Niedostępny”, a te, które podłączają się dopiero po wejściu do folderu, są tak opisane. Program niczego nie montuje, a serwer, który nie odpowiada, nie zawiesi okna.
 - **Usługi** pokazują usługi z awarią i osobno aplikacje z pulpitu zakończone błędem. **Wyczyść statusy** usuwa tylko zapisane błędy
   tych aplikacji, po potwierdzeniu dokładnej listy. Działa jako Ty, bez uprawnień administratora. Niczego nie naprawia
   ani nie uruchamia i nie rusza usług systemowych. Wynik jest sprawdzany ponownie i zapisywany w `~/.cache/arch-cleaner/services.log`.

@@ -648,6 +648,14 @@
   "Sprawdzanie aktualizacji: {}": "Checking for updates: {}",
   "Pracuję...": "Working...",
   "Trwa rozpoczęta operacja. Zakończ program, gdy się skończy.": "An operation is in progress. Quit the program when it is done.",
-  "Program już działa, ale nie odpowiada. Spróbuj za chwilę.": "The program is already running but does not respond. Try again in a moment."
+  "Program już działa, ale nie odpowiada. Spróbuj za chwilę.": "The program is already running but does not respond. Try again in a moment.",
+  "Teraz niepodłączone ({}):": "Not connected now ({}):",
+  "{}  (podłączy się, gdy wejdziesz do folderu)": "{}  (connects when you open the folder)",
+  "{}  (niepodłączony)": "{}  (not connected)",
+  "uśpione: {}": "asleep: {}",
+  "niepodłączone: {}": "not connected: {}",
+  "{}, uśpione: {}": "{}, asleep: {}",
+  "Podłączy się, gdy wejdziesz do folderu": "Connects when you open the folder",
+  "Niepodłączony": "Not connected"
  }
 }

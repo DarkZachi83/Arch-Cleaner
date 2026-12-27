@@ -200,6 +200,31 @@ class ChecksTest(Temp):
         base = ["/dev/sda1 / ext4 rw 0 0", "systemd-1 /mnt/uspiony autofs rw 0 0"]
         self.put("proc/self/mounts", "\n".join([*base, *(" ".join((*row, "rw 0 0")) for row in rows)]) + "\n")
 
+    def test_resting_shares(self):
+        opts = "password=tajne,_netdev,nofail,x-systemd.automount 0 0"
+        self.put("etc/fstab", f"# //nas/stary /mnt/stary cifs x 0 0\nUUID=1 / btrfs rw 0 0\n\n//nas/Filmy /mnt/Filmy cifs {opts}\n"
+                              f"//nas/Moje\\040foto /mnt/Moje\\040foto cifs {opts}\nnas:/kopie /mnt/kopie/ nfs noauto 0 0\n")
+        auto = "systemd-1 /mnt/Filmy autofs rw 0 0\nsystemd-1 /mnt/Moje\\040foto autofs rw 0 0\n"
+        with mock.patch.object(checks, "failed_units", lambda user=False: []), mock.patch.object(checks, "failed_network_mounts", lambda u: self.failed), \
+                mock.patch.object(checks, "reachable", lambda *a: False), mock.patch.object(checks, "share_space", lambda m: {x: (512, 1024) for x in m}):
+            self.failed = {}
+            self.put("proc/self/mounts", auto)
+            item = checks.network_mounts(self.root)
+            self.assertEqual((item.level, item.summary, item.notice, item.count), (INFO, "niepodłączone: 3", "", 0))
+            self.assertNotIn("tajne", str(item))
+            sleeping = "Podłączy się, gdy wejdziesz do folderu"
+            self.assertEqual(simple.network_shares(item), ["Teraz niepodłączone (nas):", simple.Share("/mnt/Filmy", resting=sleeping),
+                             simple.Share("/mnt/Moje foto", resting=sleeping), simple.Share("/mnt/kopie", resting="Niepodłączony")])
+            self.put("proc/self/mounts", auto + "//nas/Filmy /mnt/Filmy cifs rw 0 0\n")
+            item = checks.network_mounts(self.root)
+            self.assertEqual((item.level, item.summary), (OK, "1 udział podłączony, uśpione: 1"))
+            self.assertIn(simple.Usage("/mnt/Filmy", 512, 1024), simple.network_shares(item))
+            self.failed = {"mnt-Filmy.mount": ("/mnt/Filmy", "nas", 445)}  # awaria ma pierwszenstwo przed snem
+            self.put("proc/self/mounts", auto)
+            item = checks.network_mounts(self.root)
+            self.assertEqual((item.level, item.summary), (INFO, "serwer poza zasięgiem"))
+            self.assertEqual([p for p in simple.network_shares(item) if isinstance(p, simple.Share)][0], simple.Share("/mnt/Filmy"))
+
     def test_connected_shares(self):
         self.shares(("//10.0.0.5/Filmy", "/mnt/Moje\\040filmy", "cifs"), ("nas:/export/foto", "/mnt/foto", "nfs4"), ("ja@nas:/dom", "/mnt/dom", "fuse.sshfs"),
                     ("[fd00::1]:/x", "/mnt/v6", "nfs"), ("//nas/a", "/mnt/przykryty", "cifs"), ("/dev/sdb1", "/mnt/przykryty", "ext4"), ("portal", "/run/doc", "fuse.portal"))

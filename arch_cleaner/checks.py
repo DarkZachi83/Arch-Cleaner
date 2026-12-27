@@ -352,12 +352,35 @@ def services(root: Path) -> Item:
     return Item(key, title, OK, tr("żadna nie zgłasza awarii"))
 
 
+def mount_words(line: str) -> list[str]:
+    """Pierwsze trzy pola: zrodlo, katalog, typ. Opcji nie czytamy, bo w fstab moze tam byc haslo."""
+    # Znaki specjalne w nazwach sa tam zapisane osemkowo, np. spacja jako 040.
+    return [re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), part) for part in line.split()[:3]]
+
+
+def resting_shares(root: Path, skip: set[str]) -> dict[str, tuple[str, bool]]:
+    """Udzialy z fstab, ktorych teraz nie ma: {katalog: (serwer, czy podlaczy sie sam po wejsciu)}. Czyta tylko dwa pliki: niczego nie budzi."""
+    try:
+        table = (root / "etc/fstab").read_text(errors="replace").splitlines()
+        mounts = (root / "proc/self/mounts").read_text(errors="replace").splitlines()
+    except OSError:
+        return {}
+    watched = {words[1] for words in map(mount_words, mounts) if len(words) == 3 and words[2] == "autofs"}
+    found = {}
+    for words in map(mount_words, table):
+        if len(words) < 3 or words[0].startswith("#") or words[2] not in NETWORK_FS:
+            continue
+        server, target = server_of(words[0]), words[1].rstrip("/")
+        if server and target and target not in skip:
+            found[target] = (server, target in watched)
+    return found
+
+
 def connected_shares(root: Path) -> dict[str, str]:
     """Podlaczone teraz udzialy: {katalog: serwer}. Sama tablica montowan: nie dotyka serwera i nie budzi automontowania."""
     found = {}
     for line in (root / "proc/self/mounts").read_text(errors="replace").splitlines():
-        # Znaki specjalne w nazwach sa tam zapisane osemkowo, np. spacja jako 040.
-        source, target, kind = (re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), part) for part in line.split(" ")[:3])
+        source, target, kind = mount_words(line)
         found.pop(target, None)  # pozniejszy wpis przykrywa wczesniejszy
         server = server_of(source)
         if kind in NETWORK_FS and server:
@@ -414,7 +437,8 @@ def network_mounts(root: Path) -> Item | None:
         except OSError:
             space = {}
     broken = {(where, host, port) for where, host, port in mounts.values() if where not in online}  # podlaczony recznie to nie awaria
-    if not broken and not online:
+    resting = resting_shares(root, {*online, *(where for where, _, _ in broken)})
+    if not broken and not online and not resting:
         return None
     alive = {hp: reachable(*hp) for hp in {(host, port) for _, host, port in broken}}
     ready = sorted((host, where) for where, host, port in broken if alive[host, port])
@@ -441,12 +465,21 @@ def network_mounts(root: Path) -> Item | None:
         section(tr("Serwer poza zasięgiem ({}):", host), [where for server, where in away if server == host])
     if away:
         details += ["", tr("To normalne poza domem lub gdy serwer jest wyłączony.")]
+    for host in sorted({host for host, _ in resting.values()}):
+        section(tr("Teraz niepodłączone ({}):", host),
+                [tr("{}  (podłączy się, gdy wejdziesz do folderu)", mount) if alone else tr("{}  (niepodłączony)", mount)
+                 for mount, (server, alone) in sorted(resting.items()) if server == host])
+    asleep = sum(alone for _, alone in resting.values())
     if ready:
         text = plural(len(ready), "udział do podłączenia", "udziały do podłączenia", "udziałów do podłączenia")
         return Item(key, title, WARN, text, details, len(ready), text)
     if away:
         return Item(key, title, INFO, tr("serwer poza zasięgiem"), details, len(away))
+    if not online:
+        return Item(key, title, INFO, tr("uśpione: {}", asleep) if asleep == len(resting) else tr("niepodłączone: {}", len(resting)), details)
     text = plural(len(online), "udział podłączony", "udziały podłączone", "udziałów podłączonych")
+    if asleep:
+        text = tr("{}, uśpione: {}", text, asleep)
     unread = [mount for mount in online if mount not in space]
     if unread:
         return Item(key, title, INFO, tr("{}, bez odczytu: {}", text, len(unread)), details)
