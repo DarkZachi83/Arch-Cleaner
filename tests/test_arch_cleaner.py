@@ -107,6 +107,21 @@ class ChecksTest(Temp):
             self.assertEqual((item.level, item.count), (INFO, 1))
             self.assertIn("yay 13.0.1-1 -> 13.1.1-1 [2d7h]", item.details)
 
+    def test_flatpak_kinds(self):
+        """Odpowiedzi w ukladzie prawdziwego flatpaka: rodzaj podaje ref, a nazwe lepiej zna instalacja."""
+        def answer(cmd, timeout=60):
+            if "--updates" in cmd:
+                return 0, ("org.test.Platform\t1\tPlatform\truntime/org.test.Platform/x86_64/1\norg.test.Platform\t2\t\truntime/org.test.Platform/x86_64/2\n"
+                           "com.spotify.Client\tstable\tClient\tapp/com.spotify.Client/x86_64/stable\norg.x.Platform\tstable\t\tapp/org.x.Platform/x86_64/stable\n"), ""
+            if cmd[1] == "list" and "--app" not in cmd:
+                return 0, "com.spotify.Client\tstable\tSpotify\norg.test.Platform\t1\tTest platform\n", ""
+            return 0, "", ""
+        with self.tool("flatpak"), mock.patch.object(checks, "run", answer):
+            item = checks.flatpak(self.root)
+        self.assertEqual((item.level, item.count, item.summary), (INFO, 4, "4 aktualizacje"))
+        self.assertEqual(item.details, ["Aplikacje (2):", "org.x.Platform  (org.x.Platform)", "Spotify  (com.spotify.Client)", "",
+                                        "Środowiska uruchomieniowe i dodatki (2):", "org.test.Platform  (org.test.Platform//2)", "Test platform  (org.test.Platform//1)"])
+
     def test_flatpak_retired(self):
         def answer(cmd, timeout=60):
             if "--updates" in cmd:
@@ -677,7 +692,7 @@ class SimpleTest(unittest.TestCase):
         self.assertEqual(self.head(updates, broken, full), "Nie uruchamiaj ponownie komputera")
         self.assertEqual(self.head(updates, reboot, full), "Kończy się miejsce na dysku")
         self.assertEqual(self.head(updates, reboot), "Uruchom ponownie komputer")
-        self.assertEqual(self.head(updates, chrome), "Są aktualizacje: 14")
+        self.assertEqual(self.head(updates, chrome), "Aktualizacje systemu: 14")
         self.assertEqual(self.head(Item("updates", "", OK, ""), chrome), "Ważny program czeka na aktualizację")
         self.assertEqual(self.head(Item("updates", "", UNKNOWN, "")), "Nie udało się sprawdzić aktualizacji")
         self.assertEqual(self.head(Item("updates", "", OK, "")), "Wszystko w porządku")
@@ -688,7 +703,7 @@ class SimpleTest(unittest.TestCase):
                  Item("cache", "", INFO, "19.2 GiB, 2822 pakiety"), Item("snapshots", "", INFO, "brak narzędzia do migawek"),
                  Item("dkms", "Moduły DKMS", WARN, "x"), Item("services", "Usługi", OK, "x")]
         updates, space, restore, health = simple.cards(items)
-        self.assertEqual(updates.text, "Czeka 5 aktualizacji")
+        self.assertEqual(updates.text, "Czekają: System 3 • AUR 2")
         for count, text in ((1, "Czeka 1 aktualizacja"), (2, "Czekają 2 aktualizacje"), (4, "Czekają 4 aktualizacje"), (12, "Czeka 12 aktualizacji"), (23, "Czekają 23 aktualizacje")):
             self.assertEqual(simple.cards([Item("updates", "", WARN, "", count=count)])[0].text, text)
         self.assertEqual(space.text, "Niepotrzebne programy: 4 • Stare pliki instalacyjne: 19.2 GiB")
@@ -1113,6 +1128,35 @@ class StatusTest(Temp):
         restart = self.items(Item("kernel", "k", WARN, "x"))
         self.assertEqual(status.current(restart, "", self.NOW, booted=self.NOW - 10).icon, "tray_unknown")  # komputer juz wstal od nowa
 
+    def test_trusted(self):
+        fine = self.items()
+        self.assertEqual(status.trusted(fine, self.NOW - 90000), fine)
+        self.assertEqual(status.trusted(fine, self.NOW), [])  # komputer wstal pozniej
+        self.assertEqual(status.trusted(self.items(Item("updates", "a", UNKNOWN, "x")), 0), [])
+        self.assertEqual(status.trusted([], 0), [])
+
+    def test_missing_checker_is_named(self):
+        with fake():
+            item = checks.updates(self.root)
+        head = simple.headline([item])
+        self.assertEqual((head.icon, head.title), ("state_unknown", "Brakuje programu do sprawdzania aktualizacji"))
+        self.assertIn("pacman -S --needed pacman-contrib fakeroot", head.text)
+        with fake(checkupdates=(1, "", "==> ERROR: Cannot find the fakeroot binary.")):
+            self.assertIn("fakeroot", simple.headline([checks.updates(self.root)]).text)
+        self.assertEqual(simple.cards([item, Item("flatpak", "Flatpak", OK, "x")])[0].text, "Nie udało się sprawdzić")
+        with fake(checkupdates=(1, "", "Cannot fetch updates")):
+            self.assertIn("internetem", simple.headline([checks.updates(self.root)]).text)
+
+    def test_kinds_are_counted_apart(self):
+        flat = Item("flatpak", "Flatpak", INFO, "x", ["a"], 31)
+        self.assertEqual(simple.cards([self.upd("a 1 -> 2", "b 1 -> 2"), flat])[0].text, "Czekają: System 2 • Flatpak 31")
+        self.assertEqual(simple.cards([Item("updates", "a", OK, "x"), flat])[0].text, "Czekają: Flatpak 31")
+
+    def test_flatpak_in_terminal(self):
+        with mock.patch.object(aur.subprocess, "run", return_value=mock.Mock(returncode=0)) as run, mock.patch("builtins.input"), mock.patch("builtins.print"):
+            self.assertEqual(aur.flatpak(), 0)
+        run.assert_called_once_with(["flatpak", "update"])  # bez -y: zgode daje uzytkownik
+
     def test_work_does_not_hide_an_error(self):
         self.assertEqual(self.see(self.items(), "Sprawdzam...").icon, "tray_busy")
         bad = self.see(self.items(Item("disk", "d", ERROR, "x")), "Sprawdzam...")
@@ -1135,7 +1179,7 @@ class StatusTest(Temp):
         kernel = self.items(self.upd("a 1 -> 2", "Ważne: linux", "linux 1 -> 2"))
         unknown, fine = self.items(Item("updates", "a", UNKNOWN, "x")), self.items()
         self.assertIsNone(due(fine))
-        self.assertEqual(due(one), "Dostępne aktualizacje: 1")
+        self.assertEqual(due(one), "Aktualizacje systemu: 1")
         self.assertIsNone(due(one))
         self.assertIsNone(due(two, 1))  # zwykly pakiet doszedl po godzinie: cisza
         self.assertIsNone(due(unknown, 2))
@@ -1551,10 +1595,14 @@ Name            : mesa\nDescription     : Grafika\nInstalled Size  : 90.00 MiB\n
             self.assertEqual(done, expected)
 
     def test_versions_flatpak(self):
-        plain = Item("flatpak", "", INFO, "", ["org.a.Jeden", "org.b.Dwa"], 2)
-        self.assertEqual(self.tables(plain), [("", ["Aplikacja"], [["org.a.Jeden"], ["org.b.Dwa"]])])
-        retired = Item("flatpak", "", WARN, "", ["Wycofane:", "", "org.a.Stara", "  powod", "", "Aktualizacje:", "org.b.Dwa"], 1)
-        self.assertEqual((versions.blocks(retired)[0], self.tables(retired)[0][2]), ("Wycofane:\n\norg.a.Stara\n  powod\n\nAktualizacje:", [["org.b.Dwa"]]))
+        apps = ["Aplikacje (2):", "Spotify  (com.spotify.Client)", "Twój program (beta)  (org.b.Dwa)"]
+        runtimes = ["Środowiska uruchomieniowe i dodatki (1):", "Mesa  (org.freedesktop.Platform.GL.default//25.08)"]
+        first = ("Aplikacje (2)", ["Aplikacja", "Identyfikator"], [["Spotify", "com.spotify.Client"], ["Twój program (beta)", "org.b.Dwa"]])
+        second = ("Środowiska uruchomieniowe i dodatki (1)", ["Środowisko", "Identyfikator"], [["Mesa", "org.freedesktop.Platform.GL.default//25.08"]])
+        self.assertEqual(self.tables(Item("flatpak", "", INFO, "", [*apps, "", *runtimes], 3)), [first, second])
+        self.assertEqual(self.tables(Item("flatpak", "", INFO, "", runtimes, 1)), [second])
+        retired = Item("flatpak", "", WARN, "", ["Wycofane:", "", "org.a.Stara", "  powod", "", *apps], 2)
+        self.assertEqual((versions.blocks(retired)[0], self.tables(retired)), ("Wycofane:\n\norg.a.Stara\n  powod", [first]))
         self.assertEqual(self.tables(Item("flatpak", "", WARN, "", ["Wycofane:", "", "org.a.Stara"], 0)), [])
 
     def test_updates_state(self):
@@ -1653,7 +1701,7 @@ class GuiTest(Temp):
 
     def test_details_and_back(self):
         w = self.window
-        self.assertEqual(w.big_title.text(), "Są aktualizacje: 2")
+        self.assertEqual(w.big_title.text(), "Aktualizacje systemu: 2")
         w.main_button.click()
         self.assertIs(w.pages.currentWidget(), w.updates_details)
         w.open_details(None, "x")
@@ -2150,7 +2198,7 @@ class GuiTest(Temp):
     def test_tray_menu(self):
         tray = self.with_tray()
         self.assertEqual([a.text() for a in tray.menu.actions()],
-                         ["Arch Cleaner", "Są aktualizacje: 2", "", "Otwórz Arch Cleaner", "Sprawdź ponownie", "Aktualizacje", "Punkty powrotu", "",
+                         ["Arch Cleaner", "Aktualizacje systemu: 2", "", "Otwórz Arch Cleaner", "Sprawdź ponownie", "Aktualizacje", "Punkty powrotu", "",
                           "Uruchamiaj wraz z systemem", "Sprawdzaj aktualizacje", "O programie", "", "Zakończ program"])
         self.assertEqual([a.isEnabled() for a in tray.menu.actions()][:2], [False, False])
         self.assertEqual([h for h, a in self.window.startup.every.items() if a.isChecked()], [3])
@@ -2162,7 +2210,7 @@ class GuiTest(Temp):
         self.window.switch_language()
         self.settle()
         self.assertEqual(tray.menu.actions()[3].text(), "Open Arch Cleaner")
-        self.assertIn("Updates available: 2", tray.icon.toolTip())
+        self.assertIn("System updates: 2", tray.icon.toolTip())
 
     def test_close_hides_and_quit_quits(self):
         tray = self.with_tray()
@@ -2233,7 +2281,7 @@ class GuiTest(Temp):
         self.window.reload()
         self.window.reload()
         tray.sync()
-        self.assertEqual(self.told, ["Dostępne aktualizacje: 1"])
+        self.assertEqual(self.told, ["Aktualizacje systemu: 1"])
 
     def test_autostart_box_tells_the_truth(self):
         self.with_tray()
@@ -3052,7 +3100,7 @@ class GuiTest(Temp):
                 self.assertEqual(popen.called, enabled)
             self.assertEqual(popen.call_args[0][0], ["term", "aur"])
             self.assertFalse(view.button.isEnabled())  # drugi terminal sie nie otworzy
-            self.window.update_aur("aur")
+            self.window.update_in_terminal("aur")
             popen.assert_called_once()
             popen.return_value.poll.return_value = None
             with mock.patch.object(self.window, "refresh") as refresh:
@@ -3067,6 +3115,45 @@ class GuiTest(Temp):
             self.window.use_items([done, Item("aur", "Aktualizacje AUR", OK, "wszystko aktualne")])
             view.list.setCurrentRow(1)
             self.assertTrue(view.button.isHidden())
+
+    def test_flatpak_button(self):
+        view = self.open_updates()
+        done, waiting = Item("updates", "Aktualizacje", WARN, "1", ["a 1 -> 2"], 1), Item("flatpak", "Flatpak", INFO, "2", ["org.a", "org.b"], 2)
+        ready = Item("aur", "Aktualizacje AUR", INFO, "1", ["a 1-1 -> 2-1 [9d]"], 1)
+        with mock.patch.object(gui.subprocess, "Popen") as popen, mock.patch.object(gui, "terminal_command", lambda *a: ["term", *a]):
+            self.window.use_items([done, ready, waiting])
+            view.list.setCurrentRow(2)
+            self.app.processEvents()
+            # Flatpak nie zalezy od systemu, wiec nie czeka na jego aktualizacje.
+            self.assertEqual((view.button.isVisible(), view.button.isEnabled(), view.button.text()), (True, True, "Zaktualizuj (2)"))
+            view.button.click()
+            self.assertEqual(popen.call_args[0][0], ["term", "flatpak"])
+            self.assertEqual((view.button.isEnabled(), view.why.text()), (False, "Aktualizacja Flatpaka jest otwarta w terminalu."))
+            view.list.setCurrentRow(1)
+            self.assertEqual((view.button.isEnabled(), view.why.text()), (False, "Poczekaj, aż skończy się aktualizacja otwarta w terminalu."))
+            self.window.update_in_terminal("aur")
+            self.window.update_in_terminal("disk")
+            popen.assert_called_once()
+            self.window.use_items([done, Item("flatpak", "Flatpak", OK, "wszystko aktualne")])
+            view.list.setCurrentRow(1)
+            self.assertTrue(view.button.isHidden())
+            popen.return_value.poll.return_value = 0
+            self.window.aur_closed()
+            self.settle()
+
+    def test_old_result_is_not_shown_first(self):
+        state.save([Item("updates", "Aktualizacje", OK, "ok"), Item("kernel", "k", ERROR, "x", checked_at=5.0)])  # sprzed startu komputera
+        late = []
+        with mock.patch.object(gui.QTimer, "singleShot", lambda *a: late.append(a)):
+            window = gui.Window()
+        self.addCleanup(window.deleteLater)
+        self.assertEqual((window.big_title.text(), window.rows.count()), ("Sprawdzam komputer...", 0))
+        window.reload()
+        self.assertEqual(window.items, [])
+        with mock.patch.object(window, "refresh") as refresh:
+            window.reveal()  # start w tle: otwarcie okna nie moze czekac na zegar
+            refresh.assert_called_once()
+        window.hide()
 
     def test_updates_long_list_scrolls(self):
         view = self.open_updates(many=60)
@@ -3137,7 +3224,7 @@ class GuiTest(Temp):
     def test_language(self):
         self.window.switch_language()
         self.settle()
-        self.assertEqual((self.window.big_title.text(), i18n.detect()), ("Updates available: 2", "en"))
+        self.assertEqual((self.window.big_title.text(), i18n.detect()), ("System updates: 2", "en"))
 
     def open_plan(self):
         self.put("engine")

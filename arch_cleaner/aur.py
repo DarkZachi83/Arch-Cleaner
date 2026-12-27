@@ -1,4 +1,4 @@
-"""Aktualizacja AUR w terminalu: kopia do wyboru, potem yay albo paru z ich wlasnymi pytaniami. Bez Qt i Textual."""
+"""Aktualizacje w terminalu, z wlasnymi pytaniami yay, paru i flatpak. Przed AUR kopia do wyboru. Bez Qt i Textual."""
 
 from __future__ import annotations
 
@@ -50,8 +50,27 @@ def run() -> int:
         print(exc)
     except KeyboardInterrupt:
         print(tr("\nPrzerwano."))
+    wait()
+    return code
+
+
+def flatpak() -> int:
+    """Polecenie "arch-cleaner flatpak": zgode zbiera sam flatpak. Te programy nie zaleza od systemu, wiec kopia nie jest potrzebna."""
+    code = 1
+    try:
+        code = subprocess.run(["flatpak", "update"]).returncode
+        print(tr("\nZakończono (kod {}).", code))
+    except OSError as exc:
+        print(exc)
+    except KeyboardInterrupt:
+        print(tr("\nPrzerwano."))
+    wait()
+    return code
+
+
+def wait() -> None:
+    """Okno terminala zniknie dopiero wtedy, gdy uzytkownik przeczyta wynik."""
     try:
         input(tr("Naciśnij Enter, aby zamknąć... "))
     except (EOFError, KeyboardInterrupt):
         pass
-    return code

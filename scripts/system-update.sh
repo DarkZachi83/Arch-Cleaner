@@ -605,6 +605,7 @@ health_check() {
   else ok 'Brak osieroconych pakietów' 'No orphaned packages'; fi
 
   if systemctl is-active --quiet fstrim.timer 2>/dev/null; then ok 'TRIM dysku działa automatycznie' 'Disk TRIM runs automatically'
+  elif [[ ",$(findmnt -no OPTIONS / 2>/dev/null | tail -n 1)," == *,discard* ]]; then ok 'TRIM dysku działa na bieżąco (discard)' 'Disk TRIM runs continuously (discard)'
   else info 'fstrim.timer nie jest aktywny — TRIM nie uruchamia się sam.' 'fstrim.timer is not active — TRIM does not run by itself.'; fi
 
   out="$(pacman -Qmq 2>/dev/null || true)"

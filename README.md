@@ -43,7 +43,8 @@ It speaks **English and Polish**: press `l` to switch.
 
 A simple window in plain language: is everything all right with my computer, and what should I do? Start it from the
 app menu or with `arch-cleaner gui`. **Update safely** shows the plan and any new Arch news, asks for your
-consent and password, makes a backup and a restore point, and then installs. AUR, Flatpak and `.pacnew` files are in the terminal version.
+consent and password, makes a backup and a restore point, and then installs. AUR and Flatpak apps have their own buttons
+under Updates: they open a terminal, where yay or flatpak asks for consent. `.pacnew` files are in the terminal version.
 
 - Before the start, the root guardian reminds you that administrator privileges are needed. He is only a picture: the password
   is always asked for by the system, in its own window.
@@ -114,7 +115,7 @@ arch-cleaner
 ```
 
 The installer shows what it found on your computer and asks before it does anything. It offers to add
-`python-textual` and `pacman-contrib`; if the system is out of date, it suggests a full update first.
+`python-textual`, `pacman-contrib` and `fakeroot` (used to check for updates); if the system is out of date, it suggests a full update first.
 Update: `git pull && ./install.sh`. Remove: `./uninstall.sh` (backups and snapshots stay).
 
 ### Snapshots and settings
@@ -259,7 +260,8 @@ Działa **po polsku i po angielsku**: język zmienisz klawiszem `l`.
 
 Proste okno zwykłym językiem: czy z moim komputerem wszystko w porządku i co mam zrobić? Otworzysz je z menu programów
 albo poleceniem `arch-cleaner gui`. **Zaktualizuj bezpiecznie** pokazuje plan i nowe komunikaty Archa, prosi o zgodę
-i hasło, robi kopię i punkt powrotu, a potem instaluje. AUR, Flatpak i pliki `.pacnew` są w wersji terminalowej.
+i hasło, robi kopię i punkt powrotu, a potem instaluje. Programy z AUR i Flatpak mają własne przyciski
+w „Aktualizacjach”: otwierają terminal, w którym o zgodę pyta yay albo flatpak. Pliki `.pacnew` są w wersji terminalowej.
 
 - Przed startem strażnik uprawnień przypomina, że potrzebne są uprawnienia administratora. To tylko obrazek: o hasło
   zawsze pyta system, we własnym oknie.
@@ -330,7 +332,7 @@ arch-cleaner
 ```
 
 Instalator pokazuje, co znalazł na Twoim komputerze, i pyta, zanim cokolwiek zrobi. Zaproponuje
-`python-textual` i `pacman-contrib`; jeśli system jest nieaktualny, najpierw zaleci pełną aktualizację.
+`python-textual`, `pacman-contrib` i `fakeroot` (sprawdzanie aktualizacji); jeśli system jest nieaktualny, najpierw zaleci pełną aktualizację.
 Nowa wersja: `git pull && ./install.sh`. Usunięcie: `./uninstall.sh` (kopie i migawki zostają).
 
 ### Migawki i ustawienia

@@ -45,11 +45,14 @@ def headline(items: list[Item]) -> Card:
         return Card("state_restart", tr("Uruchom ponownie komputer"),
                     tr("Aktualizacja jest zainstalowana, ale zacznie w pełni działać po restarcie."), WARN, ("kernel",))
     if updates.count:
-        return Card("state_updates", tr("Są aktualizacje: {}", updates.count),
+        return Card("state_updates", tr("Aktualizacje systemu: {}", updates.count),
                     tr("Warto je zainstalować: poprawiają błędy i bezpieczeństwo."), WARN, ("updates",))
     if aur.level == WARN:
         return Card("state_updates", tr("Ważny program czeka na aktualizację"),
                     tr("Chodzi o przeglądarkę, pocztę albo komunikator."), WARN, ("aur",))
+    if updates.level == UNKNOWN and any("pacman-contrib" in line or "fakeroot" in line for line in updates.details):
+        return Card("state_unknown", tr("Brakuje programu do sprawdzania aktualizacji"),
+                    tr("Zainstaluj go w terminalu:\n{}", "sudo pacman -S --needed pacman-contrib fakeroot"), UNKNOWN, ("updates",))
     if updates.level == UNKNOWN:
         return Card("state_unknown", tr("Nie udało się sprawdzić aktualizacji"),
                     tr("Sprawdź połączenie z internetem i spróbuj ponownie."), UNKNOWN, ("updates",))
@@ -63,9 +66,13 @@ def cards(items: list[Item]) -> list[Card]:
 
 def _programs(it: dict[str, Item]) -> Card:
     total = sum(it[k].count for k in ("updates", "aur", "flatpak") if k in it)
-    known = any(it[k].level != UNKNOWN for k in ("updates", "aur", "flatpak") if k in it)
+    # O systemie nic nie wiemy = nie wolno napisac, ze jest aktualny, nawet gdy reszta jest.
+    known = "updates" in it and it["updates"].level != UNKNOWN
     text = tr("System i programy są aktualne") if known else tr("Nie udało się sprawdzić")
-    if total:
+    if total > (it["updates"].count if "updates" in it else 0):  # kazdy rodzaj instaluje sie osobno, wiec jedna liczba by mylila
+        names = (("updates", tr("System")), ("aur", "AUR"), ("flatpak", "Flatpak"))
+        text = tr("Czekają: {}", " • ".join(f"{name} {it[k].count}" for k, name in names if k in it and it[k].count))
+    elif total:
         number = plural(total, "aktualizacja", "aktualizacje", "aktualizacji")
         few = total % 10 in (2, 3, 4) and total % 100 not in (12, 13, 14)  # czekaja 2, ale czeka 5
         text = tr("Czekają {}", number) if few else tr("Czeka {}", number)

@@ -166,25 +166,43 @@ def flatpak_retired() -> dict[str, str]:
     return retired
 
 
+def flatpak_rows(found: list[list[str]]) -> list[str]:
+    """Wiersze "Nazwa  (identyfikator)", osobno aplikacje i srodowiska. O rodzaju decyduje pelny ref z flatpaka, a nie wyglad nazwy."""
+    # Nazwy z instalacji sa pelniejsze niz w zdalnym repozytorium; ten odczyt nie potrzebuje sieci.
+    names = {(row[0], row[1]): row[2] for row in flatpak_table(["list", "--columns=application,branch,name"]) or [] if len(row) > 2 and row[2]}
+    kinds: dict[bool, list[str]] = {False: [], True: []}
+    for row in found:
+        app, branch, name, ref = (row + [""] * 4)[:4]
+        runtime = ref.startswith("runtime/")
+        kinds[runtime].append(f"{names.get((app, branch)) or name or app}  ({app}{f'//{branch}' if runtime and branch else ''})")
+    details = []
+    apps, runtimes = len(kinds[False]), len(kinds[True])
+    for runtime, heading in ((False, tr("Aplikacje ({}):", apps)), (True, tr("Środowiska uruchomieniowe i dodatki ({}):", runtimes))):
+        if kinds[runtime]:
+            details += [*([""] if details else []), heading, *sorted(kinds[runtime], key=str.casefold)]
+    return details
+
+
 def flatpak(root: Path) -> Item | None:
     key, title = "flatpak", "Flatpak"
     if not shutil.which("flatpak"):
         return None
-    rc, out, err = run(["flatpak", "remote-ls", "--updates", "--columns=application"], timeout=120)
+    rc, out, err = run(["flatpak", "remote-ls", "--updates", "--columns=application,branch,name,ref"], timeout=120)
     if rc != 0:
         return failed(key, title, err)
-    found = lines(out)
+    found = [line.split("\t") for line in lines(out)]
+    rows = flatpak_rows(found) if found else []
     retired = flatpak_retired()
     text = plural(len(found), "aktualizacja", "aktualizacje", "aktualizacji") if found else tr("wszystko aktualne")
     notice = [f"Flatpak: {len(found)}"] if found else []
     if not retired:
-        return Item(key, title, INFO if found else OK, text, found, len(found), *notice)
+        return Item(key, title, INFO if found else OK, text, rows, len(found), *notice)
     gone = plural(len(retired), "wycofana aplikacja", "wycofane aplikacje", "wycofanych aplikacji")
     details = [tr("Wycofane, bez poprawek bezpieczeństwa. Poszukaj zamiennika:")]
     for name, why in retired.items():
         details += ["", name, f"  {why}"]
     if found:
-        details += ["", tr("Aktualizacje:"), *found]
+        details += ["", *rows]
     return Item(key, title, WARN, f"{text}, {gone}" if found else gone, details, len(found), *notice)
 
 

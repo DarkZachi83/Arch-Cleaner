@@ -39,6 +39,14 @@ def boot_time() -> float:
     return time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
 
 
+def trusted(items: list[Item], booted: float | None = None) -> list[Item]:
+    """Zapamietany wynik tylko wtedy, gdy powstal po starcie komputera i kontrola aktualizacji sie udala. Inaczej lepiej poczekac na nowy."""
+    it = simple.by_key(items)
+    kernel, updates = it.get("kernel"), it.get("updates")
+    good = kernel and updates and updates.level != checks.UNKNOWN and kernel.checked_at >= (boot_time() if booted is None else booted)
+    return items if good else []
+
+
 def current(items: list[Item], job: str = "", now: float | None = None, booted: float | None = None) -> Status:
     now = time.time() if now is None else now
     head, it = simple.headline(items), simple.by_key(items)
@@ -113,7 +121,7 @@ class News:
                 return None
         if kind == "updates":
             count = simple.by_key(items)["updates"].count
-            return Message(tr("Dostępne aktualizacje: {}", count), tr("Otwórz Arch Cleaner, aby zobaczyć szczegóły."), kind)
+            return Message(tr("Aktualizacje systemu: {}", count), tr("Otwórz Arch Cleaner, aby zobaczyć szczegóły."), kind)
         return Message(head.title, head.text, kind)
 
     def accept(self, kind: str, items: list[Item], now: float | None = None) -> None:

@@ -11,6 +11,9 @@ from .i18n import tr
 # "pakiet 1:2.0-1 -> 1:2.1-1" i opcjonalnie wiek z yay: [2d7h]. Kazdy inny wiersz zostaje zwyklym tekstem.
 LINE = re.compile(r"(\S+) (\S+) -> (\S+)(?: \[((?=\d)(?:\d+d)?(?:\d+h)?(?:\d+m)?)\])?")
 
+# "Thunderbird  (org.mozilla.Thunderbird)" albo z wersja srodowiska: "KDE Application Platform  (org.kde.Platform//6.10)".
+PROGRAM = re.compile(r"(\S.*?)  \(([^\s()]+)\)")
+
 
 @dataclass
 class Table:
@@ -41,9 +44,7 @@ def why_waiting(item: Item) -> str:
 def blocks(item: Item) -> list[Block]:
     """Tekst i tabele w kolejnosci z wyniku kontroli."""
     if item.key == "flatpak":
-        names = item.details[-item.count:] if item.count else []  # flatpak podaje same nazwy, bez wersji
-        text = item.details[:len(item.details) - len(names)]
-        return _texts(text) + ([Table("", [tr("Aplikacja")], [[n] for n in names])] if names else [])
+        return _flatpak(item.details)
     if item.key not in ("updates", "aur"):
         return _texts(item.details)
     found: list[Block] = []
@@ -66,6 +67,27 @@ def blocks(item: Item) -> list[Block]:
         rows[held].append([m[1], m[2], m[3], m[4] or ""])
     for held, place in places.items():
         found[place] = _table(item, held, rows[held])
+    return found + _texts(text)
+
+
+def _flatpak(details: list[str]) -> list[Block]:
+    """Wiersz "Nazwa  (identyfikator)" idzie do tabeli, a naglowek przed nim zostaje jej tytulem."""
+    found: list[Block] = []
+    text: list[str] = []
+    table: Table | None = None
+    for line in details:
+        m = PROGRAM.fullmatch(line)
+        if not m:
+            table = None
+            text.append(line)
+            continue
+        if table is None:
+            title = text.pop().rstrip(":") if text else ""
+            found += _texts(text)
+            text = []
+            table = Table(title, [tr("Środowisko") if "//" in m[2] else tr("Aplikacja"), tr("Identyfikator")])
+            found.append(table)
+        table.rows.append([m[1], m[2]])
     return found + _texts(text)
 
 

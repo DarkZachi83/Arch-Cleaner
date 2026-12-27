@@ -151,7 +151,7 @@ sudo install -m 644 shell/notice.{bash,zsh,fish} "$SHARE/"
 # -------------------------------------------------- pakiety, dopiero teraz
 # Na nieaktualnym systemie "pacman -S" moze wciagnac niezgodne wersje, wiec najpierw pelna aktualizacja.
 missing=()
-for pkg in python-textual pacman-contrib; do
+for pkg in python-textual pacman-contrib fakeroot; do   # fakeroot: bez niego checkupdates nie dziala
   pacman -Q "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
 done
 if ! pacman -Q pyside6 >/dev/null 2>&1 \

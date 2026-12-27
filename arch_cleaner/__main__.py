@@ -13,8 +13,8 @@ from .i18n import tr
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="arch-cleaner", description=tr("Stan i konserwacja Arch Linux."))
     parser.add_argument("--version", action="version", version=__version__)
-    parser.add_argument("command", nargs="?", choices=("gui", "status", "check", "aur"),
-                        help=tr("gui: okno graficzne; status: wypisz stan; check: odśwież stan po cichu (dla timera); aur: zaktualizuj AUR; bez polecenia: wersja terminalowa"))
+    parser.add_argument("command", nargs="?", choices=("gui", "status", "check", "aur", "flatpak"),
+                        help=tr("gui: okno graficzne; status: wypisz stan; check: odśwież stan po cichu (dla timera); aur, flatpak: zaktualizuj te programy; bez polecenia: wersja terminalowa"))
     parser.add_argument("--lang", choices=i18n.LANGUAGES, help=tr("język programu, zapamiętywany"))
     parser.add_argument("--tray", action="store_true", help=tr("z poleceniem gui: start w tle, z ikoną w zasobniku"))
     args = parser.parse_args(argv)
@@ -33,6 +33,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "aur":
         from . import aur
         return aur.run()
+    if args.command == "flatpak":
+        from . import aur
+        return aur.flatpak()
     if args.command == "check":
         with state.turn(wait=False) as mine:
             if mine:  # inaczej okno wlasnie robi to samo

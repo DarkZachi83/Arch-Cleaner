@@ -211,7 +211,8 @@ class Window(QMainWindow):
         self.clearing = False  # trwa czyszczenie statusow aplikacji
         self.cleared_note = ""  # jego ostatni wynik
         self.scan_start = time.time()  # starsze wyniki pochodza z pamieci, a nie z tej sesji
-        self.aur_terminal: subprocess.Popen | None = None
+        self.aur_terminal: subprocess.Popen | None = None  # terminal z aktualizacja AUR albo Flatpaka, jeden naraz
+        self.in_terminal = ""  # "aur" albo "flatpak"
         self.aur_timer = QTimer(self)
         self.aur_timer.setInterval(1000)
         self.aur_timer.timeout.connect(self.aur_closed)
@@ -223,7 +224,7 @@ class Window(QMainWindow):
         self.startup = Startup(self, self.icons)
         self.startup.said.connect(lambda text: self.status.setText(text))
         self.build()
-        self.items = [i for i in state.load() if i.lang == i18n.language()]
+        self.items = status.trusted([i for i in state.load() if i.lang == i18n.language()])
         self.show_items()
         # Okno moglo zostac zamkniete w trakcie aktualizacji: wroc do niej.
         if update_in_progress():
@@ -330,7 +331,7 @@ class Window(QMainWindow):
         self.space_details = CategoryView(self.icons, tr("Zwolnij miejsce"), simple.space_state, simple.space_icon, bars=True)
         self.updates_details = CategoryView(self.icons, tr("Aktualizacje"), simple.updates_state, simple.updates_icon, tables=True,
                                             action=self.updates_action)
-        self.updates_details.acted.connect(self.update_aur)
+        self.updates_details.acted.connect(self.update_in_terminal)
         self.advanced = CategoryView(self.icons, tr("Wszystkie informacje"), facts.state, facts.icon, bars=True, everything=True)
         for view in self.lists():
             view.back.connect(lambda: self.pages.setCurrentWidget(self.home))
@@ -515,7 +516,7 @@ class Window(QMainWindow):
         if self.busy or self.clearing:
             return  # zaraz przyjdzie wlasny wynik
         shown = simple.by_key(self.items)
-        fresh = [i for i in state.load() if i.lang == i18n.language()]
+        fresh = status.trusted([i for i in state.load() if i.lang == i18n.language()])
         if not any(i.key not in shown or i.checked_at > shown[i.key].checked_at for i in fresh):
             return
         self.items = fresh
@@ -606,22 +607,32 @@ class Window(QMainWindow):
 
     # ------------------------------------------------------------ AUR w terminalu
     def updates_action(self, item: checks.Item) -> Action | None:
-        """Przycisk tylko przy AUR i tylko gdy sa tam jakies nowe wersje. Reguly odraczania nie omija."""
+        """Przycisk tylko przy AUR i Flatpaku i tylko gdy sa tam jakies nowe wersje. Reguly odraczania nie omija."""
+        if item.key == "flatpak" and item.count:
+            text, name = tr("Zaktualizuj ({})", item.count), tr("Zaktualizuj Flatpak")
+            return Action(text, name, self.aur_terminal is None, self.terminal_open(item.key))
         if item.key != "aur" or not (item.count or versions.waiting(item)):
             return None
         text, name = tr("Zaktualizuj ({})", item.count), tr("Zaktualizuj AUR")
         if self.aur_terminal is not None:
-            return Action(text, name, False, tr("Aktualizacja AUR jest otwarta w terminalu."))
+            return Action(text, name, False, self.terminal_open(item.key))
         if not item.count:
             return Action(text, name, False, tip=tr("Przycisk włączy się, gdy pierwsza wersja będzie wystarczająco stara."))
         why = aur.obstacle(self.items)
         return Action(text, name, not why, why)
 
-    def update_aur(self, _key: str) -> None:
-        """Pytania yay i haslo sudo potrzebuja terminala; okno tylko go otwiera i czeka na koniec."""
-        if self.aur_terminal is not None or aur.obstacle(self.items):
+    def terminal_open(self, key: str) -> str:
+        if self.aur_terminal is None:
+            return ""
+        if key != self.in_terminal:
+            return tr("Poczekaj, aż skończy się aktualizacja otwarta w terminalu.")
+        return tr("Aktualizacja AUR jest otwarta w terminalu.") if key == "aur" else tr("Aktualizacja Flatpaka jest otwarta w terminalu.")
+
+    def update_in_terminal(self, key: str) -> None:
+        """Pytania yay i flatpaka oraz haslo potrzebuja terminala; okno tylko go otwiera i czeka na koniec."""
+        if key not in ("aur", "flatpak") or self.aur_terminal is not None or key == "aur" and aur.obstacle(self.items):
             return
-        self.aur_terminal = self.start_terminal("aur")
+        self.aur_terminal, self.in_terminal = self.start_terminal(key), key
         if self.aur_terminal is not None:
             self.aur_timer.start()
         self.updates_details.refresh_action()
@@ -689,6 +700,8 @@ class Window(QMainWindow):
         self.raise_()
         self.activateWindow()
         self.sync_tray()
+        if not self.items and idle:
+            self.refresh()  # start w tle jeszcze niczego nie sprawdzil
 
     def called(self, version: str, token: str) -> None:
         """Drugie uruchomienie programu: zamiast niego pokazuje sie to okno."""
