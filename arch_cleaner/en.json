@@ -310,7 +310,6 @@
   "Czeka {}": "{} waiting",
   "Jedna z aplikacji nie dostaje już poprawek": "One of the apps no longer gets fixes",
   "Niepotrzebne programy: {}": "Unneeded programs: {}",
-  "Stare pliki instalacyjne: {}": "Old installation files: {}",
   "Zwolnij miejsce": "Free up space",
   "Nie ma czego sprzątać": "Nothing to clean up",
   "Punkty powrotu": "Restore points",
@@ -674,6 +673,24 @@
   "To częsta usterka nowych wersji systemd. Nie masz zaszyfrowanego dysku, więc nic od niej nie zależy i nie musisz nic robić.": "This is a common glitch in recent systemd versions. You have no encrypted disk, so nothing depends on it and there is nothing to do.",
   "działają (bez zapisów w TPM)": "running (no TPM records)",
   "Komputer jest aktualny": "The computer is up to date",
-  "W „Zdrowiu komputera” jest coś do sprawdzenia.": "There is something worth a look in “Computer health”."
+  "W „Zdrowiu komputera” jest coś do sprawdzenia.": "There is something worth a look in “Computer health”.",
+  "Pobrane pakiety: {}": "Downloaded packages: {}",
+  "Pliki startowe. Na początku musi pojawić się OK, a potem żaden błąd.": "Boot files. It must say OK first, and then show no errors.",
+  "System. Przeczytaj pytanie Timeshift, zanim się zgodzisz. Jeśli wymieni @home, cofną się też Twoje prywatne pliki.": "The system. Read Timeshift's question before you agree. If it lists @home, your personal files will go back in time too.",
+  "System. Przywróć migawkę Snappera nr {}. Sposób zależy od układu dysku: {}": "The system. Restore Snapper snapshot no. {}. The way depends on your disk layout: {}",
+  "Restart, od razu po przywróceniu.": "Restart, right after restoring.",
+  "Najpierw skopiuj ważne pliki w inne miejsce i przygotuj startowy pendrive z Archem. Wykonuj kroki po kolei, w terminalu.": "First copy your important files somewhere else and prepare a bootable Arch USB stick. Do the steps one by one, in a terminal.",
+  "Gdy Timeshift napisze „Restore completed”, a potem „Failed to remove directory”, przywracanie się udało: nie posprzątał tylko po sobie. Niczego nie usuwaj w /run/timeshift, bo są tam podłączone Twoje prawdziwe pliki. Obecny system zostanie jako osobna migawka.": "If Timeshift says “Restore completed” and then “Failed to remove directory”, the restore worked: it just did not clean up after itself. Do not delete anything in /run/timeshift, because your real files are mounted there. The current system stays as a separate snapshot.",
+  "Jak wrócić do punktu powrotu": "How to go back to a restore point",
+  "Punkt powrotu": "Restore point",
+  "Punkt powrotu:": "Restore point:",
+  "Kopiuj": "Copy",
+  "Skopiowano": "Copied",
+  "Jak wrócić?": "How to go back?",
+  "Jak to cofnąć?": "How to undo this?",
+  "Pokazuje polecenia przywracania. Niczego nie uruchamia.": "Shows the commands for restoring. Runs nothing.",
+  "Nie ma takiego punktu powrotu ze sprawdzoną kopią plików startowych.": "There is no such restore point with a verified backup of the boot files.",
+  "=== JAK WRÓCIĆ DO PUNKTU {} (niczego nie uruchamiam) ===": "=== HOW TO GO BACK TO {} (nothing is run) ===",
+  "Pokaz polecenia powrotu do punktu; niczego nie uruchamia": "Show the commands for going back; runs nothing"
  }
 }

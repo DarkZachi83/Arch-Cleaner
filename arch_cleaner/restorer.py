@@ -16,6 +16,7 @@ from .icons import IconManager, IconView
 from .saved import SavedBox
 from .table import ChoiceTable
 from .theme import tint
+from .undoer import UndoDialog, possible
 from .updater import CORNER, big, words
 from .vial import MagicProgressIndicator
 
@@ -82,7 +83,14 @@ class RestoreView(QWidget):
         top.addWidget(title, 1)
         layout.addLayout(top)
         self.intro = words()
-        layout.addWidget(self.intro)
+        about = QHBoxLayout()
+        about.setSpacing(12)
+        self.undo_button = QPushButton(tr("Jak wrócić?"))
+        self.undo_button.setToolTip(tr("Pokazuje polecenia przywracania. Niczego nie uruchamia."))
+        self.undo_button.clicked.connect(self.show_undo)
+        about.addWidget(self.intro, 1)
+        about.addWidget(self.undo_button, 0, Qt.AlignTop | Qt.AlignRight)
+        layout.addLayout(about)
         line = QHBoxLayout()
         line.setSpacing(8)
         self.result_icon = IconView(icons.icon("state_ok"), 24)
@@ -198,6 +206,7 @@ class RestoreView(QWidget):
         self.saving.setVisible(self.creating)
         why = self.cannot_create()
         self.create_button.setVisible(self.loaded and not busy)
+        self.undo_button.setVisible(self.loaded and not busy and bool(possible(self.points)))
         self.create_button.setEnabled(not why)
         self.create_button.setToolTip(why or tr("Zapisuje obecny stan systemu i kopię plików startowych. Niczego nie usuwa."))
         self.work_text.setVisible(busy)
@@ -230,6 +239,11 @@ class RestoreView(QWidget):
         self.changed.emit(state.put(item))
 
     # ------------------------------------------------------------------- akcje
+    def show_undo(self) -> None:
+        """Od razu dla zaznaczonego wiersza, a bez zaznaczenia dla najnowszego punktu."""
+        row = self.table.currentRow()
+        UndoDialog(self.points, self.points[row].name if 0 <= row < len(self.points) else "", self).exec()
+
     def cannot_create(self) -> str:
         """Dlaczego nie mozna utworzyc migawki; pusty tekst = mozna. Reszte warunkow sprawdza silnik, zanim cokolwiek zapisze."""
         if not os.path.exists(update.ENGINE):

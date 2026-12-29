@@ -89,7 +89,7 @@ def _space(it: dict[str, Item]) -> Card:
     if "orphans" in it and it["orphans"].count:
         parts.append(tr("Niepotrzebne programy: {}", it["orphans"].count))
     if "cache" in it and it["cache"].level != UNKNOWN:
-        parts.append(tr("Stare pliki instalacyjne: {}", it["cache"].summary.split(",")[0]))
+        parts.append(tr("Pobrane pakiety: {}", it["cache"].summary.split(",")[0]))
     level = ERROR if it.get("disk") and it["disk"].level == ERROR else INFO if parts else OK
     return Card("free_space", tr("Zwolnij miejsce"), " • ".join(parts) or tr("Nie ma czego sprzątać"), level, SPACE)
 

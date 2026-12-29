@@ -161,6 +161,7 @@ arch-cleaner status              # status as plain text
 arch-cleaner --lang en           # start in English and remember it
 sudo arch-cleaner-update         # the update alone; works even when Python is broken
 sudo arch-retention.py           # preview of old snapshots, deletes nothing
+sudo arch-retention.py --undo    # commands for going back to the newest restore point, runs nothing
 sudo arch-pacnew.py              # .pacnew files, one by one
 ```
 
@@ -180,8 +181,10 @@ sudo arch-pacnew.py              # .pacnew files, one by one
 - On real hardware it has been used on **two laptops** so far, both with Arch, Plasma, Btrfs, Timeshift and NVIDIA. One starts from
   systemd-boot with a separate kernel and initramfs, the other from a unified kernel image. Snapper, rsync, GRUB, `/efi`, Limine, EndeavourOS, CachyOS and
   desktops other than Plasma were tested only in simulations or not at all.
-- **Going all the way back to a restore point has not been tried on a real computer yet.** The program makes and checks restore points, but restoring
-  is done by Timeshift or Snapper. Keep a bootable USB stick and a copy of your important files.
+- **Going back to a restore point has been tried once on a real computer** (29.12.2026: Arch, Btrfs, Timeshift, unified kernel image). The system and
+  packages went back and personal files stayed. The kernel had not changed in that update, so **undoing an update with a new kernel is still untested**.
+  Restoring is done by Timeshift or Snapper; the program shows the commands (**Restore points → How to go back?** or `sudo arch-retention.py --undo`).
+  Keep a bootable USB stick and a copy of your important files.
 - If `/boot` is a separate partition, a snapshot doesn't include it, so going back means restoring **both** the `/boot` backup and the snapshot.
 - If your snapshots include `@home`, restoring them can also take your personal files back in time.
 - Snapshots on the same disk are **not a backup** against disk failure.
@@ -200,6 +203,7 @@ python -m unittest discover -s tests     # window tests run when python-textual 
 - `arch_cleaner/gui.py`, `simple.py` – the window (PySide6) and its plain-language texts
 - `arch_cleaner/update.py`, `updater.py`, `vial.py` – updating from the window: logic, screens, progress vial
 - `arch_cleaner/restore.py`, `restorer.py`, `saved.py` – restore points in the window: logic, screen, result of saving
+- `arch_cleaner/undo.py`, `undoer.py` – how to go back to a restore point: commands and the window with them
 - `arch_cleaner/space.py`, `spacer.py`, `scripts/arch-space.py` – freeing up space from the window: logic, screen, root script
 - `arch_cleaner/background.py` – how root scripts work for the window: events, log, lock
 - `arch_cleaner/health.py`, `usage.py`, `versions.py` – categories with details ("Computer health", "Free up space", "Updates"),
@@ -389,6 +393,7 @@ arch-cleaner status              # stan jako zwykły tekst
 arch-cleaner --lang pl           # uruchom po polsku i zapamiętaj
 sudo arch-cleaner-update         # sama aktualizacja; działa nawet przy zepsutym Pythonie
 sudo arch-retention.py           # podgląd starych migawek, niczego nie usuwa
+sudo arch-retention.py --undo    # polecenia powrotu do najnowszego punktu, niczego nie uruchamia
 sudo arch-pacnew.py              # pliki .pacnew, jeden po drugim
 ```
 
@@ -408,8 +413,10 @@ sudo arch-pacnew.py              # pliki .pacnew, jeden po drugim
 - Na prawdziwym sprzęcie program działał dotąd na **dwóch laptopach**, oba z Archem, Plasmą, Btrfs, Timeshift i NVIDIĄ. Jeden startuje
   z systemd-boot z osobnym kernelem i initramfs, drugi z obrazu UKI. Snapper, rsync, GRUB, `/efi`, Limine, EndeavourOS, CachyOS i pulpity
   inne niż Plasma były sprawdzane tylko w symulacji albo wcale.
-- **Pełnego powrotu do punktu powrotu nikt jeszcze nie próbował na prawdziwym komputerze.** Program tworzy i sprawdza punkty powrotu, ale przywraca
-  je Timeshift albo Snapper. Miej pod ręką startowy pendrive i kopię ważnych plików.
+- **Powrót do punktu powrotu był sprawdzony raz na prawdziwym komputerze** (29.12.2026: Arch, Btrfs, Timeshift, obraz UKI). System i pakiety
+  wróciły, a prywatne pliki zostały. Kernel się wtedy nie zmienił, więc **cofnięcie aktualizacji z nowym kernelem nadal nie jest sprawdzone**.
+  Przywraca Timeshift albo Snapper, a program pokazuje polecenia (**Punkty powrotu → Jak wrócić?** albo `sudo arch-retention.py --undo`).
+  Miej pod ręką startowy pendrive i kopię ważnych plików.
 - Jeśli `/boot` jest osobną partycją, migawka jej nie obejmuje, więc powrót wymaga przywrócenia **obu** części: kopii `/boot` i migawki.
 - Jeśli Twoje migawki obejmują `@home`, ich przywrócenie może cofnąć także Twoje prywatne pliki.
 - Migawki na tym samym dysku **nie są kopią zapasową** na wypadek awarii dysku.
@@ -428,6 +435,7 @@ python -m unittest discover -s tests     # testy okna działają, gdy jest pytho
 - `arch_cleaner/gui.py`, `simple.py` – okno (PySide6) i jego teksty zwykłym językiem
 - `arch_cleaner/update.py`, `updater.py`, `vial.py` – aktualizacja z okna: logika, ekrany, fiolka postępu
 - `arch_cleaner/restore.py`, `restorer.py`, `saved.py` – punkty powrotu w oknie: logika, ekran, wynik zapisu
+- `arch_cleaner/undo.py`, `undoer.py` – jak wrócić do punktu powrotu: polecenia i okno z nimi
 - `arch_cleaner/space.py`, `spacer.py`, `scripts/arch-space.py` – zwalnianie miejsca z okna: logika, ekran, skrypt administratora
 - `arch_cleaner/background.py` – jak skrypty administratora pracują dla okna: zdarzenia, log, blokada
 - `arch_cleaner/health.py`, `usage.py`, `versions.py` – kategorie ze szczegółami („Zdrowie komputera”, „Zwolnij miejsce”,

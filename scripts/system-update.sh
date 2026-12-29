@@ -45,7 +45,7 @@ ARCHIVE=''      # ustawiane po wczytaniu konfiguracji
 TOOL=''         # wykryte narzedzie do migawek
 BOOT_PARTS=()   # co trafia do kopii, wzgledem /
 BOOT_KNOWN=0    # czy przed zmianami rozpoznano uklad plikow startowych
-readonly VERSION='0.8.0-rc1'   # ta sama co w arch_cleaner/__init__.py; pilnuje tego test
+readonly VERSION='0.8.0-rc2'   # ta sama co w arch_cleaner/__init__.py; pilnuje tego test
 PROBLEMS=0   # liczba ostrzezen
 UPDATES=-1   # -1 = nieznana, 0 = brak
 CHANGED=0
@@ -211,7 +211,9 @@ restore_help() {
   case "$TOOL" in
     timeshift-*)
       say "  3. sudo timeshift --restore $grub  # wybierz migawkę z opisem: $STAMP" "  3. sudo timeshift --restore $grub  # choose the snapshot described: $STAMP"
-      say '  4. Uruchom ponownie komputer.' '  4. Restart the computer.' ;;
+      say '  4. Uruchom ponownie komputer.' '  4. Restart the computer.'
+      note '„Failed to remove directory” po „Restore completed” nie jest błędem przywracania.' '“Failed to remove directory” after “Restore completed” does not mean the restore failed.'
+      note 'Niczego nie usuwaj w /run/timeshift: są tam podłączone Twoje prawdziwe pliki.' 'Do not delete anything in /run/timeshift: your real files are mounted there.' ;;
     snapper)
       say "  3. Przywróć migawkę Snappera nr $SNAPPER_NUMBER; sposób zależy od układu podwoluminów:" "  3. Restore Snapper snapshot no. $SNAPPER_NUMBER; the way depends on your subvolume layout:"
       say '     https://wiki.archlinux.org/title/Snapper' ;;
@@ -641,7 +643,11 @@ summary() {
   else
     say "  Aktualizacje: zmienione pakiety: $CHANGED" "  Updates:      packages changed: $CHANGED"
     if [[ "$TOOL" == none ]]; then say "  Powrót:       tylko kopia /boot z $STAMP (bez migawki)" "  Way back:     only the /boot backup from $STAMP (no snapshot)"
-    else say "  Powrót:       migawka i kopia /boot z $STAMP" "  Way back:     snapshot and /boot backup from $STAMP"; fi
+    else
+      say "  Powrót:       migawka i kopia /boot z $STAMP" "  Way back:     snapshot and /boot backup from $STAMP"
+      if (( WINDOW )); then say '                polecenia: Punkty powrotu → Jak wrócić?' '                commands: Restore points → How to go back?'
+      else say '                polecenia: sudo arch-retention.py --undo' '                commands: sudo arch-retention.py --undo'; fi
+    fi
   fi
   say "  Czas:         $((SECONDS / 60)) min $((SECONDS % 60)) s" "  Time:         $((SECONDS / 60)) min $((SECONDS % 60)) s"
   say "  Log:          $LOG_FILE"

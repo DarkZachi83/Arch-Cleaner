@@ -509,8 +509,25 @@ class Window(QMainWindow):
         self.reload_timer.setSingleShot(True)
         self.reload_timer.setInterval(500)
         self.reload_timer.timeout.connect(self.reload)
-        self.watcher = QFileSystemWatcher([str(folder)], self)
-        self.watcher.directoryChanged.connect(lambda _path: self.reload_timer.start())
+        self.upgrade_timer = QTimer(self)
+        self.upgrade_timer.setSingleShot(True)
+        self.upgrade_timer.setInterval(1000 * (autostart.SETTLED + 5))
+        self.upgrade_timer.timeout.connect(self.upgrade)
+        library = str(autostart.LIBRARY.parent)
+        self.watcher = QFileSystemWatcher([str(folder), library] if autostart.LIBRARY.is_file() else [str(folder)], self)
+        self.watcher.directoryChanged.connect(lambda path: (self.upgrade_timer if path == library else self.reload_timer).start())
+
+    def upgrade(self) -> None:
+        """Zainstalowano inna wersje: program wstaje z niej sam, ale nigdy w trakcie pracy, rozmowy ani czytania innego ekranu."""
+        if autostart.installed() in ("", __version__):
+            return
+        visible = self.isVisible()
+        if (self.job() or self.updater.process is not None or self.aur_terminal is not None or self.startup.saving
+                or QApplication.activeModalWidget() or QApplication.activePopupWidget() or visible and self.pages.currentWidget() is not self.home):
+            self.upgrade_timer.start()
+            return
+        self.restart = ["gui"] if visible else ["gui", "--tray"]
+        self.leave()
 
     def reload(self) -> None:
         if self.busy or self.clearing:
@@ -691,6 +708,10 @@ class Window(QMainWindow):
     def reveal(self, page: str = "") -> None:
         """Pokazuje okno; page otwiera ekran, ale nigdy nie przerywa trwajacej pracy."""
         idle = not (self.updater.working or self.restorer.busy or self.spacer.busy)
+        if self.isHidden() and not self.job() and self.aur_terminal is None and autostart.installed() not in ("", __version__):
+            self.restart = ["gui"]  # od razu nowa wersja, zamiast starej z zasobnika
+            self.leave()
+            return
         if page and idle:
             for card in simple.cards(self.items):
                 if card.icon == page:

@@ -7,6 +7,7 @@ Snapshots come from Timeshift (Btrfs or rsync) or Snapper. Without either, the
 Default: report only. --json: the same as data for the UI.
 --apply: delete all pairs beyond --keep. --delete SNAP...: delete chosen pairs.
 Both delete modes ask for typed confirmation and share the same safety rules.
+--undo [SNAP]: print the commands for going back to a pair (the newest one); runs nothing.
 --window-delete SNAP+ARCHIVE...: the same for the graphical window, which has already
 shown these exact pairs and asked. Progress goes to stdout as JSON lines.
 """
@@ -23,7 +24,7 @@ import sys
 from typing import NamedTuple
 
 sys.path.append("/usr/local/lib/arch-cleaner")
-from arch_cleaner import background, config  # noqa: E402
+from arch_cleaner import background, config, undo  # noqa: E402
 from arch_cleaner.i18n import LANGUAGES, language, tr, use  # noqa: E402
 
 MIN_KEEP = 2  # tylu najnowszych poprawnych par nie da sie usunac zadnym trybem
@@ -165,7 +166,9 @@ def as_data(snaps: list[Snapshot], folder: Path, keep: int, baseline: str = '', 
         role = 'baseline' if baseline and s.name == baseline else roles.get(s.name, 'other')
         archive = folder / s.archive if s.archive else None
         size = archive.stat().st_size if archive and archive.is_file() else 0
-        rows.append({'name': s.name, 'text': s.text, 'role': role, 'archive': s.archive, 'archive_bytes': size})
+        # Tylko pary ze sprawdzona suma kontrolna.
+        back = undo.commands(tool, s.name, str(archive), Path('/boot/grub').is_dir()) if role in ('newest', 'kept', 'candidate') else []
+        rows.append({'name': s.name, 'text': s.text, 'role': role, 'archive': s.archive, 'archive_bytes': size, 'undo': back})
     paired = {s.archive for s in snaps}
     stray = [n for n in names_in(folder) if ARCHIVE_RE.fullmatch(n) and n not in paired]
     return {'keep': keep, 'tool': tool, 'blocked': blocked_reason(snaps, skipped, baseline), 'snapshots': rows, 'stray': stray}
@@ -283,6 +286,21 @@ def report(snaps: list[Snapshot], folder: Path, keep: int, baseline: str = '', i
     return 0
 
 
+def show_undo(data: dict, name: str) -> int:
+    """Wypisuje polecenia powrotu do wskazanej pary albo do najnowszej. Niczego nie uruchamia."""
+    found = [row for row in data['snapshots'] if row['undo'] and name in ('', row['name'])]
+    if not found:
+        print(tr("Nie ma takiego punktu powrotu ze sprawdzoną kopią plików startowych."), file=sys.stderr)
+        return 1
+    row = max(found, key=lambda r: r['archive'])
+    print(tr("=== JAK WRÓCIĆ DO PUNKTU {} (niczego nie uruchamiam) ===", row['name']))
+    print(undo.before())
+    for number, (text, command) in enumerate(undo.steps(row['name'], row['undo']), 1):
+        print(f'\n{number}. {text}' + (f'\n   {command}' if command else ''))
+    print('\n' + undo.after())
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=tr("Bezpieczna retencja migawek i kopii /boot (domyslnie podglad)"))
     parser.add_argument('--keep', type=int, help=tr("Liczba najnowszych par do zachowania (min {})", MIN_KEEP))
@@ -291,6 +309,7 @@ def main(argv=None):
     mode.add_argument('--apply', action='store_true', help=tr("Usun wszystkie starsze pary po potwierdzeniu"))
     mode.add_argument('--delete', nargs='+', metavar='MIGAWKA', help=tr("Usun wskazane pary po potwierdzeniu"))
     mode.add_argument('--window-delete', nargs='+', metavar='MIGAWKA+ARCHIWUM', help=tr("Usun pary potwierdzone w oknie programu"))
+    mode.add_argument('--undo', nargs='?', const='', metavar='MIGAWKA', help=tr("Pokaz polecenia powrotu do punktu; niczego nie uruchamia"))
     parser.add_argument('--in-window', action='store_true', help=argparse.SUPPRESS)  # wynik czyta czlowiek w oknie, nie w terminalu
     parser.add_argument('--lang', choices=LANGUAGES, default=language())
     args = parser.parse_args(argv)
@@ -326,6 +345,8 @@ def main(argv=None):
         if args.json:
             print(json.dumps(as_data(snaps, folder, keep, cfg.baseline, tool)))
             return 0
+        if args.undo is not None:
+            return show_undo(as_data(snaps, folder, keep, cfg.baseline, tool), args.undo)
         return report(snaps, folder, keep, cfg.baseline, args.in_window)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
         print(tr("[STOP] Nie można odczytać migawek lub kopii: {}", e), file=sys.stderr)

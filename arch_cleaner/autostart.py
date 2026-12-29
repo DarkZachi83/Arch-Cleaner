@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,6 +27,23 @@ Terminal=false
 Categories=System;
 {MARK}=true
 """
+
+
+LIBRARY = Path("/usr/local/lib/arch-cleaner/arch_cleaner/__init__.py")
+SETTLED = 15  # s; tyle po ostatniej zmianie instalator na pewno skonczyl kopiowac
+
+
+def installed() -> str:
+    """Wersja lezaca teraz na dysku; pusta = nie da sie jej jeszcze zaufac albo program dziala z katalogu z kodem."""
+    if Path(__file__).resolve().parent != LIBRARY.parent or not os.access(LAUNCHER, os.X_OK):
+        return ""
+    try:
+        if time.time() - max(p.stat().st_mtime for p in LIBRARY.parent.iterdir() if p.suffix in (".py", ".json")) < SETTLED:
+            return ""
+        found = re.search(r'^__version__ = "([\w.+-]+)"$', LIBRARY.read_text("utf-8"), re.M)
+    except (OSError, ValueError):
+        return ""
+    return found[1] if found else ""
 
 
 class Blocked(Exception):

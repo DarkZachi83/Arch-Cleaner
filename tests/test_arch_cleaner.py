@@ -1,6 +1,8 @@
 import ast
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -14,7 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from arch_cleaner import aur, autostart, checks, config, facts, i18n, prefs, restore, schedule, services, simple, space, state, status, update, versions  # noqa: E402
+from arch_cleaner import aur, autostart, checks, config, facts, i18n, prefs, restore, schedule, services, simple, space, state, status, undo, update, versions  # noqa: E402
 from arch_cleaner.checks import ERROR, INFO, OK, UNKNOWN, WARN, Item  # noqa: E402
 
 i18n.use("pl")  # testy sprawdzaja polskie teksty, takze na angielskim systemie
@@ -629,6 +631,39 @@ class RetentionTest(Temp):
         self.assertEqual(self.archives(), 7)
 
 
+class UndoTest(Temp):
+    """Polecenia sa takie same jak w udanej probie na prawdziwym laptopie."""
+    NAME, COPY = "2026-12-29_18-42-56", "/var/lib/arch-cleaner/boot/boot-2026-12-29_18-42-39.tar.gz"
+
+    def test_commands(self):
+        boot, system = undo.commands("timeshift-btrfs", self.NAME, self.COPY, False)
+        self.assertEqual(boot, f"sudo sha256sum -c {self.COPY}.sha256 && sudo tar -C / --no-same-owner -xzf {self.COPY} && sync")
+        self.assertEqual(system, f"sudo timeshift --restore --snapshot {self.NAME} --skip-grub")
+        self.assertNotIn("skip-grub", undo.commands("timeshift-rsync", self.NAME, self.COPY, True)[1])
+        self.assertIn("'/mnt/moje kopie/b.tar.gz.sha256'", undo.commands("timeshift-btrfs", self.NAME, "/mnt/moje kopie/b.tar.gz", False)[0])
+        self.assertEqual(undo.commands("snapper", "7", self.COPY, False)[1], "")
+        self.assertIn("nr 7", undo.steps("7", undo.commands("snapper", "7", self.COPY, False))[1][0])
+        self.assertEqual((undo.commands("none", "x", self.COPY, False), undo.commands("timeshift-btrfs", "x", "", False)), ([], []))
+
+    def test_only_verified_pairs(self):
+        data = {"snapshots": [{"name": "a", "archive": "boot-1", "undo": ["A", "B"]}, {"name": "b", "archive": "boot-2", "undo": ["C", "D"]},
+                              {"name": "Before restoring", "archive": "", "undo": []}]}
+        for name, code, wanted in (("", 0, "D"), ("a", 0, "B"), ("Before restoring", 1, ""), ("nie ma", 1, "")):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(retention.show_undo(data, name), code)
+            self.assertIn(wanted, out.getvalue())
+
+    def test_as_data(self):
+        good = retention.Snapshot(self.NAME, "O", "boot-2026-12-29_18-42-39.tar.gz")
+        bad = retention.Snapshot("2026-12-28_10-00-09", "O", "boot-2026-12-28_10-00-00.tar.gz")
+        other = retention.Snapshot("2026-12-29_19-05-27", "O  Before restoring", "")
+        with mock.patch.object(retention, "checksum_ok", lambda path: "12-29" in path.name):
+            rows = retention.as_data([bad, good, other], self.root, 5, "", "timeshift-btrfs")["snapshots"]
+        self.assertEqual([len(r["undo"]) for r in rows], [0, 2, 0])
+        self.assertEqual([p.note for p in restore.points({"blocked": "", "snapshots": rows})][0], "Nie z tego programu, zostaje")
+
+
 class TimeshiftListTest(Temp):
     HEAD = "Mounted '/dev/nvme0n1p2' (subvolid=0) at '/run/timeshift/6268/backup'\nDevice : /dev/nvme0n1p2\nMode   : BTRFS\n"
 
@@ -743,7 +778,7 @@ class SimpleTest(unittest.TestCase):
         self.assertEqual(updates.text, "Czekają: System 3 • AUR 2")
         for count, text in ((1, "Czeka 1 aktualizacja"), (2, "Czekają 2 aktualizacje"), (4, "Czekają 4 aktualizacje"), (12, "Czeka 12 aktualizacji"), (23, "Czekają 23 aktualizacje")):
             self.assertEqual(simple.cards([Item("updates", "", WARN, "", count=count)])[0].text, text)
-        self.assertEqual(space.text, "Niepotrzebne programy: 4 • Stare pliki instalacyjne: 19.2 GiB")
+        self.assertEqual(space.text, "Niepotrzebne programy: 4 • Pobrane pakiety: 19.2 GiB")
         self.assertEqual((restore.level, health.level, health.text), (WARN, WARN, "Do sprawdzenia: dodatkowe sterowniki"))
 
     def test_every_check_is_explained(self):
@@ -1259,7 +1294,7 @@ class StatusTest(Temp):
 class LanguageTest(Temp):
     FILES = [Path(__file__).resolve().parent.parent / p for p in (
         "arch_cleaner/checks.py", "arch_cleaner/autostart.py", "arch_cleaner/schedule.py", "arch_cleaner/status.py", "arch_cleaner/tray.py",
-        "arch_cleaner/startup.py", "arch_cleaner/notify.py", "arch_cleaner/single.py", "arch_cleaner/state.py", "arch_cleaner/app.py", "arch_cleaner/__main__.py",
+        "arch_cleaner/startup.py", "arch_cleaner/undo.py", "arch_cleaner/undoer.py", "arch_cleaner/notify.py", "arch_cleaner/single.py", "arch_cleaner/state.py", "arch_cleaner/app.py", "arch_cleaner/__main__.py",
         "arch_cleaner/simple.py", "arch_cleaner/gui.py", "arch_cleaner/update.py", "arch_cleaner/updater.py",
         "arch_cleaner/restore.py", "arch_cleaner/saved.py", "arch_cleaner/health.py", "arch_cleaner/space.py", "arch_cleaner/spacer.py", "arch_cleaner/usage.py", "arch_cleaner/switch.py", "arch_cleaner/table.py", "arch_cleaner/versions.py", "arch_cleaner/facts.py", "arch_cleaner/services.py", "arch_cleaner/aur.py", "arch_cleaner/theme.py", "arch_cleaner/background.py", "scripts/arch-space.py", "arch_cleaner/restorer.py", "scripts/arch-retention.py", "scripts/arch-pacnew.py")]
 
@@ -2377,6 +2412,58 @@ class GuiTest(Temp):
             self.assertEqual(len(clicks), wanted)
         with mock.patch.object(checks, "run", lambda *a, **k: (127, "", "brak")):
             self.assertFalse(notifier.show("a", "b", self.root))
+
+    def test_undo_dialog(self):
+        from arch_cleaner.undoer import UndoDialog
+        data = self.mock_points(extra=[("2026-12-27_10-00", "other")])
+        for row in data["snapshots"]:
+            row["undo"] = undo.commands("timeshift-btrfs", row["name"], "/k/" + row["archive"], False) if row["role"] in ("newest", "kept", "candidate") else []
+        view = self.open_points(data)
+        self.assertTrue(view.undo_button.isVisible())
+        dialog = UndoDialog(view.points, "2026-12-24_13-09-09", view)
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(dialog.choice.count(), 7)  # bez bazowego i cudzego
+        self.assertIn("--snapshot 2026-12-24_13-09-09", dialog.rows[1][1].toPlainText())
+        dialog.choice.setCurrentIndex(0)
+        dialog.rows[0][2].click()
+        self.assertTrue(gui.QApplication.clipboard().text().startswith("sudo sha256sum -c /k/boot-2026-12-26_10-53-00.tar.gz.sha256 && "))
+        self.assertIn("2026-12-26_10-53-09", UndoDialog(view.points, "nieznany", view).rows[1][1].toPlainText())  # bez wyboru: najnowszy
+        view = self.open_points(self.mock_points())  # odczyt bez polecen, np. ze starszego skryptu
+        self.assertTrue(view.undo_button.isHidden())
+
+    def test_new_version_takes_over(self):
+        self.with_tray()
+        library = self.root / "lib/arch_cleaner"
+        self.put("lib/arch_cleaner/__init__.py", '__version__ = "99.0-rc1"\n')
+        self.put("lib/arch_cleaner/autostart.py")
+        self.put("bin/arch-cleaner")
+        (self.root / "bin/arch-cleaner").chmod(0o755)
+        with mock.patch.object(autostart, "LIBRARY", library / "__init__.py"), mock.patch.object(autostart, "LAUNCHER", self.root / "bin/arch-cleaner"):
+            self.assertEqual(autostart.installed(), "")  # program dziala z katalogu z kodem
+            with mock.patch.object(autostart, "__file__", str(library / "autostart.py")):
+                self.assertEqual(autostart.installed(), "")  # instalator moze jeszcze kopiowac
+                for path in library.iterdir():
+                    os.utime(path, (1, 1))
+                self.assertEqual(autostart.installed(), "99.0-rc1")
+                self.window.follow()
+                self.window.show()
+                self.window.clearing = True
+                self.window.upgrade()
+                self.window.clearing = False
+                self.window.pages.setCurrentWidget(self.window.restorer)
+                self.window.upgrade()
+                self.assertEqual(self.quits, [])  # praca albo inny ekran: poczeka
+                self.assertTrue(self.window.upgrade_timer.isActive())
+                self.window.pages.setCurrentWidget(self.window.home)
+                self.window.upgrade()
+                self.assertEqual((self.quits, self.window.restart), ([1], ["gui"]))
+                self.window.leaving = False
+                self.window.hide()
+                self.window.upgrade()
+                self.assertEqual(self.window.restart, ["gui", "--tray"])
+                self.window.reveal()  # klikniecie ikony: nowa wersja od razu, z oknem
+                self.assertEqual((self.window.restart, self.window.isHidden()), (["gui"], True))
+        self.window.leaving = False
 
     def test_one_window(self):
         from arch_cleaner.single import Single

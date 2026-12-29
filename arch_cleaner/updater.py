@@ -288,11 +288,16 @@ class UpdateView(QWidget):
         row = QHBoxLayout()
         self.details_button = QPushButton(tr("Pokaż szczegóły"))
         self.details_button.clicked.connect(self.toggle_details)
+        self.undo_button = QPushButton(tr("Jak to cofnąć?"))
+        self.undo_button.setToolTip(tr("Pokazuje polecenia przywracania. Niczego nie uruchamia."))
+        self.undo_button.clicked.connect(self.show_undo)
+        self.undo_button.hide()
         self.reboot_button = QPushButton(tr("Uruchom ponownie"))
         self.reboot_button.clicked.connect(self.reboot)
         self.done_button = QPushButton(tr("Zamknij"))
         self.done_button.clicked.connect(self.close_result)
         row.addWidget(self.details_button)
+        row.addWidget(self.undo_button)
         row.addStretch(1)
         row.addWidget(self.reboot_button)
         row.addWidget(self.done_button)
@@ -384,8 +389,12 @@ class UpdateView(QWidget):
             label.hide()
         self.reboot_button.setVisible(state.code == 0 and state.reboot)
         self.done_button.show()
-        self.saved.show_saved(restore.saved(state))
+        saved = restore.saved(state)
+        self.saved.show_saved(saved)
         self.keep_list(state)
+        # Tylko dla punktu z tej aktualizacji, potwierdzonego razem z kopia.
+        self.undo_points = [p for p in restore.points(state.point) if p.undo and p.name == saved.name] if saved and saved.name and state.point else []
+        self.undo_button.setVisible(bool(self.undo_points))
         if state.code != 0:
             self.toggle_details(True)
         self.show_picture({checks.OK: "health_ok", checks.ERROR: "health_error"}.get(level, "health_attention"))
@@ -393,6 +402,10 @@ class UpdateView(QWidget):
         if not self.fresh:
             self.work_text.setText(text + "\n\n" + tr("Zaktualizowano też części tego programu, więc okno się teraz zamknie. Możesz je otworzyć ponownie."))
         self.finished.emit(self.fresh)
+
+    def show_undo(self) -> None:
+        from .undoer import UndoDialog  # tamten modul korzysta z tego
+        UndoDialog(self.undo_points, parent=self).exec()
 
     @staticmethod
     def keep_list(progress: update.Progress) -> None:

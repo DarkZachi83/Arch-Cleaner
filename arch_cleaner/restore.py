@@ -32,6 +32,7 @@ class Point:
     protected: bool  # klodka zamiast kratki
     free: bool       # wolno zaznaczyc
     marked: bool     # zaznaczony na starcie, tak jak w terminalu
+    undo: list[str] = field(default_factory=list)  # polecenia powrotu ze skryptu; puste = nie da sie
 
 
 def when(name: str, archive: str, text: str) -> str:
@@ -60,7 +61,7 @@ def points(data: dict) -> list[Point]:
         free = role in ("candidate", "kept") and not blocked
         note, icon = looks.get(role, (tr("Nieznany stan, zostaje"), "state_unknown"))
         found.append(Point(s["name"], s["archive"], when(s["name"], s["archive"], s["text"]), note, icon,
-                           role in ("newest", "baseline"), free, free and role == "candidate"))
+                           role in ("newest", "baseline"), free, free and role == "candidate", list(s.get("undo") or [])))
     return found
 
 
