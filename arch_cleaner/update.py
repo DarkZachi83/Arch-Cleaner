@@ -100,6 +100,7 @@ class Progress:
     snapshot: bool = False            # narzedzie zglosilo zapis migawki
     point: dict | None = None         # lista odczytana zaraz potem
     point_at: float = 0
+    late: str = ""                    # zapowiedziane pakiety, ktorych pacman jeszcze nie widzi
 
 
 # Jaka czesc calej aktualizacji jest gotowa na poczatku kazdego etapu. To podzial planu, nie czasu:
@@ -170,6 +171,8 @@ class Reader:
             s.job = str(e["name"])
         elif kind == "copy":
             s.copy = str(e["archive"])
+        elif kind == "late":
+            s.late = str(e["packages"])
         elif kind == "snapshot":
             s.snapshot = True
         elif kind == "point":
@@ -195,6 +198,8 @@ class Reader:
 
 def verdict(p: Progress) -> tuple[str, str, str]:
     """(poziom, tytul, zdanie) na ekran koncowy."""
+    if p.code == 0 and not p.changed and p.late:
+        return checks.INFO, tr("Aktualizacja jeszcze nie dotarła na Twój serwer"), tr("Nic nie zostało zmienione. Spróbuj ponownie za kilka godzin.")
     if p.code == 0 and not p.changed:
         return checks.OK, tr("Komputer jest już aktualny"), tr("Nie było nic do zainstalowania.")
     if p.code == 0:

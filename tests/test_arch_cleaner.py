@@ -873,10 +873,45 @@ class ProgressTest(Temp):
         self.assertLess(engine.index("  preflight\n  if (( WINDOW ))"), engine.index("if (( BACKUP_ONLY && WINDOW )); then\n    backup_boot"))
         self.assertIn('  backup_boot\n  create_snapshot\n  upgrade\n', engine)  # kolejnosc aktualizacji bez zmian
 
+    def test_nothing_to_do_before_backup(self):
+        """checkupdates i pacman moga pytac rozne serwery. Pusta proba konczy prace, zanim powstanie migawka."""
+        engine = (Path(__file__).resolve().parent.parent / "scripts/system-update.sh").read_text()
+        parts = [re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", engine, re.M | re.S)[0] for name in ("rehearse", "not_yet", "rehearse_aside", "needs_terminal")]
+        flow = engine.split("    return 0\n  fi\n  show_updates\n")[1].split("  STEP1=")[0]
+        stubs = """set -Eeuo pipefail
+            for f in say info note header; do eval "$f() { echo \\"\\$1\\"; }"; done
+            fail() { echo "FAIL $1"; exit 1; }; indent() { :; }; emit() { echo "EMIT $*"; }
+            for f in health_check summary show_news show_plan; do eval "$f() { echo $f; }"; done
+            pacman-conf() { echo 'https://ktos:haslo@serwer.example/extra/os/x86_64'; }
+            pacman() { case "$1" in -Sy) return "$SYNC";; esac; printf '%s' "$OUT"; return "$RC"; }
+            """
+
+        def run(window=1, updates=1, waiting="dav1d", out="", rc=0, sync=0):
+            script = stubs + "".join(parts) + f"main() {{\n{flow}\necho KOPIA; }}\nmain"
+            done = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={
+                **os.environ, "WINDOW": str(window), "UPDATES": str(updates), "WAITING": waiting, "OUT": out, "RC": str(rc), "SYNC": str(sync), "LOG_FILE": "/dev/null"})
+            self.assertEqual(done.stderr, "")
+            return done.returncode, done.stdout
+        for window in (0, 1):
+            code, out = run(window)
+            self.assertEqual((code, "KOPIA" in out, "EMIT event late packages dav1d" in out), (0, False, True))
+            self.assertIn("https://serwer.example/extra", out)
+            self.assertNotIn("haslo", out)
+            self.assertIn("KOPIA", run(window, out="dav1d\n")[1])
+            code, out = run(window, updates=-1, waiting="")  # bez checkupdates: system po prostu aktualny
+            self.assertEqual((code, "KOPIA" in out, "summary" in out, "late" in out), (0, False, True, False))
+            self.assertNotIn("KOPIA", run(window, updates=0, waiting="", sync=1)[1])
+        self.assertEqual(run(1, rc=1, out="konflikt")[0], 4)
+        self.assertEqual(run(1, sync=1)[0], 1)
+        for problem in ({"rc": 1, "out": "konflikt"}, {"sync": 1}):  # w terminalu zapyta dopiero pacman
+            self.assertIn("KOPIA", run(0, **problem)[1])
+
     def test_verdicts(self):
         def title(**kw):
             return update.verdict(update.Progress(**kw))[1]
         self.assertEqual(title(code=0, changed=0), "Komputer jest już aktualny")
+        self.assertEqual(title(code=0, late="dav1d"), "Aktualizacja jeszcze nie dotarła na Twój serwer")
+        self.assertEqual(title(code=0, changed=2, late="dav1d"), "Aktualizacja zakończona")
         self.assertEqual(title(code=0, changed=2), "Aktualizacja zakończona")
         self.assertEqual(title(code=0, changed=2, reboot=True), "Gotowe. Uruchom ponownie komputer")
         self.assertEqual(title(code=2), "Nic nie zostało zmienione")

@@ -20,7 +20,7 @@ from .saved import SavedBox
 from .theme import link, tint
 from .vial import MagicProgressIndicator
 
-STATE_ICONS = {checks.OK: "state_ok", checks.WARN: "state_attention", checks.ERROR: "state_error"}
+STATE_ICONS = {checks.OK: "state_ok", checks.INFO: "state_info", checks.WARN: "state_attention", checks.ERROR: "state_error"}
 
 
 def runtime_stamp() -> tuple:

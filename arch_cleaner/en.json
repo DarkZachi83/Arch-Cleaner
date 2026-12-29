@@ -691,6 +691,8 @@
   "Pokazuje polecenia przywracania. Niczego nie uruchamia.": "Shows the commands for restoring. Runs nothing.",
   "Nie ma takiego punktu powrotu ze sprawdzoną kopią plików startowych.": "There is no such restore point with a verified backup of the boot files.",
   "=== JAK WRÓCIĆ DO PUNKTU {} (niczego nie uruchamiam) ===": "=== HOW TO GO BACK TO {} (nothing is run) ===",
-  "Pokaz polecenia powrotu do punktu; niczego nie uruchamia": "Show the commands for going back; runs nothing"
+  "Pokaz polecenia powrotu do punktu; niczego nie uruchamia": "Show the commands for going back; runs nothing",
+  "Aktualizacja jeszcze nie dotarła na Twój serwer": "The update has not reached your server yet",
+  "Nic nie zostało zmienione. Spróbuj ponownie za kilka godzin.": "Nothing was changed. Try again in a few hours."
  }
 }

@@ -45,9 +45,10 @@ ARCHIVE=''      # ustawiane po wczytaniu konfiguracji
 TOOL=''         # wykryte narzedzie do migawek
 BOOT_PARTS=()   # co trafia do kopii, wzgledem /
 BOOT_KNOWN=0    # czy przed zmianami rozpoznano uklad plikow startowych
-readonly VERSION='0.8.0-rc2'   # ta sama co w arch_cleaner/__init__.py; pilnuje tego test
+readonly VERSION='0.8.0-rc3'   # ta sama co w arch_cleaner/__init__.py; pilnuje tego test
 PROBLEMS=0   # liczba ostrzezen
 UPDATES=-1   # -1 = nieznana, 0 = brak
+WAITING=''   # nazwy pakietow z listy checkupdates
 CHANGED=0
 SNAPPER_NUMBER='?'
 readonly HOOK_ERROR='==> ERROR|dracut(-install)?(\[[EF]\])?: (FAILED|ERROR|FATAL)|dracut\[[EF]\]'   # mkinitcpio, dracut
@@ -315,6 +316,7 @@ show_updates() {
     *) info 'Nie udało się pobrać listy zmian (pokaże ją pacman). Powód:' 'Could not get the list of changes (pacman will show it). Reason:'; indent "$list"; return 0 ;;
   esac
   UPDATES="$(wc -l <<<"$list")"
+  WAITING="$(awk '{print $1}' <<<"$list" | paste -sd' ')"
   info "Pakiety do aktualizacji: $UPDATES" "Packages to update: $UPDATES"
   indent "$(awk '{printf "%-32s %s -> %s\n", $1, $2, $4}' <<<"$list")"
   important="$(awk -v wzor="^$IMPORTANT\$" '$1 ~ wzor {printf "%s%s", s, $1; s=", "}' <<<"$list")"
@@ -450,14 +452,17 @@ upgrade() {
 
   if ! grep -q 'transaction started' <<<"$new_log"; then
     header 'Zakończono bez zmian' 'Finished without changes'
-    info "Pacman nie zmienił żadnych pakietów (kod $rc): odmowa, brak zmian albo błąd widoczny wyżej." "Pacman changed no packages (code $rc): declined, nothing to do, or the error above."
+    if (( rc )); then info "Pacman nie zmienił żadnych pakietów (kod $rc): odmowa albo błąd widoczny wyżej." "Pacman changed no packages (code $rc): declined, or the error above."
+    else info 'Pacman nie miał nic do zainstalowania.' 'Pacman had nothing to install.'; fi
     if (( WINDOW )); then info "Kopia z $STAMP nie jest już potrzebna; usuniesz ją w Punktach powrotu." "The backup from $STAMP is not needed; you can delete it in Restore points."
     else info "Kopia z $STAMP nie jest już potrzebna; usuniesz ją w arch-cleaner klawiszem s." "The backup from $STAMP is not needed; you can delete it in arch-cleaner with key s."; fi
     if (( rc != 0 )); then
       note 'Jeśli błąd dotyczył kluczy lub podpisów, odśwież klucze i dokończ aktualizację:' 'If the error was about keys or signatures, refresh the keys and finish the update:'
       note "  sudo pacman -Sy $({ pacman -Qq archlinux-keyring endeavouros-keyring cachyos-keyring 2>/dev/null || true; } | paste -sd' ') && sudo pacman -Su"
     fi
-    if (( rc == 0 )); then exit 0; else exit 2; fi
+    if (( rc )); then exit 2; fi
+    if [[ -n "$WAITING" ]]; then not_yet; fi
+    exit 0
   fi
   if (( rc != 0 )); then
     warn "Pacman zakończył się kodem $rc W TRAKCIE zmian. NIE restartuj komputera, zanim tego nie wyjaśnisz." "Pacman ended with code $rc IN THE MIDDLE of changes. Do NOT restart before you sort this out."
@@ -485,18 +490,34 @@ rehearse() {
   LC_ALL=C.UTF-8 pacman "$@" --print --print-format '%n' 2>&1
 }
 
-# Pierwsza proba na osobnej kopii baz, zanim powstanie kopia i migawka.
+# checkupdates ma wlasna baze, czasem pobrana z innego serwera niz ta pacmana. Wtedy widzi aktualizacje,
+# ktorych pacman jeszcze nie moze zainstalowac.
+not_yet() {
+  local server=''
+  server="$(pacman-conf --repo extra Server 2>/dev/null | head -n 1 | sed 's#//[^/@]*@#//#')" || server=''
+  header 'Jeszcze nie teraz' 'Not yet'
+  info "Te aktualizacje są już zapowiedziane, ale pacman ich jeszcze nie widzi: $WAITING" "These updates are announced, but pacman cannot see them yet: $WAITING"
+  if [[ -n "$server" ]]; then note "Pierwszy serwer na Twojej liście: $server" "First server on your list: $server"; fi
+  note 'Serwery Archa odświeżają się o różnych porach. Spróbuj ponownie za kilka godzin.' 'Arch servers refresh at different times. Try again in a few hours.'
+  emit event late packages "$WAITING"
+}
+
+# Pierwsza proba na osobnej kopii baz, zanim powstanie kopia i migawka. Kod 1 = pacman nie ma nic do zrobienia.
+# Terminal zapyta o wszystko pozniej, wiec tam nieudana proba niczego nie zatrzymuje.
 rehearse_aside() {
   local dir list rc=0
-  dir="$(mktemp -d /tmp/arch-cleaner.XXXXXX)"
+  dir="$(mktemp -d /tmp/arch-cleaner.XXXXXX)" || fail 'Nie udało się utworzyć katalogu tymczasowego.' 'Could not create a temporary directory.'
   chmod 755 "$dir"
   ln -s /var/lib/pacman/local "$dir/local"
   if pacman -Sy --dbpath "$dir" --logfile /dev/null >>"$LOG_FILE" 2>&1; then
     list="$(rehearse -Su --dbpath "$dir" --logfile /dev/null)" || rc=$?
   else rc=9; fi
   rm -rf -- "$dir"
+  if (( rc && ! WINDOW )); then return 0; fi
   if (( rc == 9 )); then fail 'Nie udało się pobrać listy pakietów. Sprawdź połączenie z internetem.' 'Could not download the package list. Check your internet connection.'; fi
   if (( rc )); then needs_terminal "$list"; fi
+  # W trybie --print pacman przy braku zmian nie wypisuje zadnej nazwy.
+  grep -qE '^[a-zA-Z0-9@._+-]+$' <<<"$list"
 }
 
 needs_terminal() {
@@ -732,14 +753,22 @@ main() {
     return 0
   fi
   show_updates
+  if (( UPDATES != 0 )) && ! rehearse_aside; then
+    if [[ -n "$WAITING" ]]; then
+      not_yet
+      say ''
+      info 'Nic nie zostało zmienione. Nie tworzyłem kopii ani migawki.' 'Nothing was changed. No backup or snapshot was made.'
+      exit 0
+    fi
+    UPDATES=0
+  fi
   if (( UPDATES == 0 )); then
     header 'Stan systemu' 'System status'
     health_check
     summary
     return 0
   fi
-  if (( WINDOW )); then rehearse_aside
-  else show_news; show_plan; fi
+  if (( ! WINDOW )); then show_news; show_plan; fi
   STEP1='[1/4] ' STEP2='[2/4] '
   if [[ "$TOOL" == none ]]; then
     question=('Zrobić kopię /boot i zaktualizować BEZ migawki?' 'Back up /boot and update WITHOUT a snapshot?')

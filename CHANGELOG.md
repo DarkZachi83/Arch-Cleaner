@@ -19,7 +19,8 @@ The first version meant for people other than the author. It works in a window o
   only about something new.
 - **`.pacnew` files** in the terminal version: differences, advice, and a copy before every change.
 
-**New in rc2, after the first real restore**
+**New since rc1, after the first real restore**
+- When an announced update has not reached your server yet, the program says so and stops before making a backup and a snapshot.
 - "How to go back?" in Restore points and after every update shows ready commands for a chosen point. In the terminal: `sudo arch-retention.py --undo`.
 - After installing a newer version the running program switches to it by itself.
 - The main screen says "Downloaded packages" instead of "Old installation files", because the newest versions are kept on purpose.
@@ -53,7 +54,8 @@ Pierwsza wersja dla kogoś więcej niż autor. Działa w oknie albo w terminalu,
   tylko o czymś nowym.
 - **Pliki `.pacnew`** w wersji terminalowej: różnice, rada i kopia przed każdą zmianą.
 
-**Nowe w rc2, po pierwszym prawdziwym przywróceniu**
+**Nowe od rc1, po pierwszym prawdziwym przywróceniu**
+- Gdy zapowiedziana aktualizacja nie dotarła jeszcze na Twój serwer, program mówi o tym i kończy przed kopią i migawką.
 - „Jak wrócić?” w Punktach powrotu i po każdej aktualizacji pokazuje gotowe polecenia dla wybranego punktu. W terminalu: `sudo arch-retention.py --undo`.
 - Po zainstalowaniu nowszej wersji działający program sam na nią przechodzi.
 - Ekran główny pisze „Pobrane pakiety” zamiast „Stare pliki instalacyjne”, bo najnowsze wersje zostają celowo.
